@@ -4,8 +4,9 @@ author: irhawks
 date: 2026-03-12
 lang: zh
 format:
-    html: default
-    pdf: default
+    nwa-cea-html: default
+    nwa-cea-docx: default
+    nwa-cea-pdf: default
 ---
 
 Pantangle 扩展的开发运维涵盖了开发环境搭建、测试执行、发布流程等关键环节。良好的开发运维实践能够确保扩展质量稳定、发布流程顺畅、问题排查高效。本文档说明开发环境配置、测试框架使用、代码贡献流程等核心内容，帮助开发者快速上手并参与扩展的开发和维护工作。
