@@ -40,9 +40,9 @@ if __name__ == "__main__":
 ```
 
 2. **Using cross-reference citations**:
-   - See @lst-importmodules for imports
-   - Check out @lst-hellofunction for the greeting function
-   - The complete script is in @lst-mainscript
+   - See @lst-ImportModules for imports
+   - Check out @lst-HelloFunction for the greeting function
+   - The complete script is in @lst-MainScript
 
 ## Exporting to Files
 

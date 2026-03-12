@@ -31,8 +31,8 @@ def hello():
     assert result.returncode == 0
 
     output = quarto_project.read_output("caption_label.md")
-    # Should have a Div with #lst-my-function id
-    assert "#lst-my-function" in output
+    # Should have a Div with #lst-My-Function id
+    assert "#lst-My-Function" in output
     # Caption should be preserved
     assert "My Function" in output
 
@@ -47,7 +47,7 @@ pantangle:
 
 # Label Caption Test
 
-``` {#lst-sum-function .python}
+``` {#lst-SumFunction .python}
 def sum(a, b):
     return a + b
 ```
@@ -58,10 +58,10 @@ def sum(a, b):
     assert result.returncode == 0
 
     output = quarto_project.read_output("label_caption.md")
-    # lst-sum-function should be preserved
-    assert "lst-sum-function" in output
-    # Caption should be generated: "Sum Function"
-    assert "Sum Function" in output
+    # lst-SumFunction should be preserved (case preserved)
+    assert "lst-SumFunction" in output
+    # Caption should be generated: "SumFunction" (case preserved, just replace hyphens)
+    assert "SumFunction" in output
 
 
 def test_both_label_and_caption_preserved(quarto_project):
@@ -74,7 +74,7 @@ pantangle:
 
 # Both Preserved Test
 
-``` {#lst-my-code .python caption="Custom Caption"}
+``` {#lst-MyCode .python caption="Custom Caption"}
 def custom():
     pass
 ```
@@ -85,8 +85,8 @@ def custom():
     assert result.returncode == 0
 
     output = quarto_project.read_output("both.md")
-    # Both should be preserved
-    assert "lst-my-code" in output
+    # Both should be preserved (case preserved)
+    assert "lst-MyCode" in output
     assert "Custom Caption" in output
 
 
@@ -112,7 +112,7 @@ def sum(a, b):
 
     output = quarto_project.read_output("div_structure.md")
     # lst-label should be added as code block identifier
-    assert '#lst-calculate-sum' in output
+    assert '#lst-Calculate-Sum' in output
     # Caption should be preserved as attribute
     assert 'caption="Calculate Sum"' in output
 
@@ -138,8 +138,8 @@ def special():
     assert result.returncode == 0
 
     output = quarto_project.read_output("special.md")
-    # Special chars should be converted to hyphens
-    assert "lst-hello-world-2024" in output
+    # Special chars should be converted to hyphens, case preserved
+    assert "lst-Hello-World-2024" in output
     # Original caption preserved
     assert "Hello! World @2024" in output
 
@@ -165,8 +165,8 @@ def sum(a, b):
     assert result.returncode == 0
 
     output = quarto_project.read_output("multi_word.md")
-    # Should generate: lst-calculate-the-sum-of-two-numbers
-    assert "lst-calculate-the-sum-of-two-numbers" in output
+    # Should generate: lst-Calculate-the-Sum-of-Two-Numbers (case preserved)
+    assert "lst-Calculate-the-Sum-of-Two-Numbers" in output
 
 
 def test_lst_label_to_caption_conversion(quarto_project):
@@ -190,8 +190,8 @@ def sum(a, b):
     assert result.returncode == 0
 
     output = quarto_project.read_output("label_conversion.md")
-    # lst-calculating-sum should generate "Calculating Sum" as caption
-    assert "Calculating Sum" in output
+    # lst-calculating-sum should generate "calculating sum" as caption (hyphens to spaces, no case change)
+    assert "calculating sum" in output
 
 
 def test_html_output_with_labels(quarto_project):
@@ -214,8 +214,8 @@ print("hello")
     assert result.returncode == 0
 
     output = quarto_project.read_output("html_labels.html")
-    # Should have id attribute in HTML
-    assert 'id="lst-my-python-code"' in output
+    # Should have id attribute in HTML (case preserved)
+    assert 'id="lst-My-Python-Code"' in output
     # Caption should be present
     assert "My Python Code" in output
 
@@ -241,8 +241,8 @@ def algorithm():
     assert result.returncode == 0
 
     output = quarto_project.read_output("latex_labels.tex")
-    # Should have label reference
-    assert "lst-algorithm-implementation" in output or "lst-algorithm" in output
+    # Should have label reference (case preserved)
+    assert "lst-Algorithm-Implementation" in output or "lst-algorithm-implementation" in output
 
 
 def test_code_block_without_caption_no_label(quarto_project):
@@ -294,9 +294,9 @@ def second():
     assert result.returncode == 0
 
     output = quarto_project.read_output("multiple_labels.md")
-    # Each should have unique label
-    assert "lst-first-function" in output
-    assert "lst-second-function" in output
+    # Each should have unique label (case preserved)
+    assert "lst-First-Function" in output
+    assert "lst-Second-Function" in output
 
 
 def test_class_preserved_with_label_generation(quarto_project):
@@ -326,9 +326,9 @@ r_code()
     # Language classes should be preserved
     assert ".python" in output
     assert ".r" in output
-    # Labels should be generated
-    assert "lst-python-code" in output
-    assert "lst-r-code" in output
+    # Labels should be generated (case preserved)
+    assert "lst-Python-Code" in output
+    assert "lst-R-Code" in output
 
 
 def test_eval_false_added_to_wrapped_blocks(quarto_project):
@@ -378,5 +378,5 @@ def file_test():
     output = quarto_project.read_output("file_removed.md")
     # file attribute should be removed
     assert 'file="true"' not in output
-    # Label should be generated
-    assert "lst-file-test" in output
+    # Label should be generated (case preserved)
+    assert "lst-File-Test" in output

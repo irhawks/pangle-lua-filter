@@ -130,7 +130,7 @@ def my_func():
     # Should have link column
     assert "链接" in output
     # Should have markdown link syntax
-    assert "[MyModule](#lst-mymodule)" in output
+    assert "[MyModule](#lst-MyModule)" in output
 
 
 def test_enable_links_in_dependency_table(quarto_project):
@@ -165,8 +165,8 @@ def func_b():
     # Should have link column in dependency table
     assert "引用" in output
     # Should have links
-    assert "[ModuleA](#lst-modulea)" in output
-    assert "[ModuleB](#lst-moduleb)" in output
+    assert "[ModuleA](#lst-ModuleA)" in output
+    assert "[ModuleB](#lst-ModuleB)" in output
 
 
 def test_enable_links_false_no_link_column(quarto_project):
@@ -256,7 +256,7 @@ def my_func():
 
     output = quarto_project.read_output("html_links.html")
     # Should have id attribute for linking
-    assert 'id="lst-mymodule"' in output
+    assert 'id="lst-MyModule"' in output
 
 
 def test_all_options_combined(quarto_project):
@@ -353,7 +353,7 @@ def special():
 
     output = quarto_project.read_output("special_links.md")
     # Should generate safe link (special chars are preserved in display, hyphens in URL)
-    assert "[My-Special Module!](#lst-my-special-module)" in output
+    assert "[My-Special Module!](#lst-My-Special-Module)" in output
 
 
 def test_enable_links_link_to_definition(quarto_project):
@@ -386,8 +386,8 @@ def user():
 
     output = quarto_project.read_output("link_to_def.md")
     # Both blocks should have lst-label identifiers
-    assert '#lst-calculator' in output
-    assert '#lst-user' in output
+    assert '#lst-Calculator' in output
+    assert '#lst-User' in output
     # Dependency table should have links
-    assert "[Calculator](#lst-calculator)" in output
-    assert "[User](#lst-user)" in output
+    assert "[Calculator](#lst-Calculator)" in output
+    assert "[User](#lst-User)" in output

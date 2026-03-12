@@ -17,6 +17,7 @@ local config = {
 local code_blocks = {}
 local dependencies = {}
 local block_positions = {}    -- Track position of each code block
+local caption_occurrences = {} -- Track how many times each caption appears
 local _pantangle_processed = false
 
 -------------------------------------------------------------------------------
@@ -62,15 +63,39 @@ end
 -- Label and Caption Handling for Code References
 -------------------------------------------------------------------------------
 
--- Convert string to safe identifier (lowercase, alphanumeric, hyphens)
+-- Convert string to safe identifier for HTML
+-- Preserves case and Chinese characters, converts special characters to hyphens
 local function to_safe_id(str)
-  -- Convert to lowercase
-  str = string.lower(str)
-  -- Replace non-alphanumeric characters with hyphens
-  str = string.gsub(str, "[^a-z0-9]+", "-")
+  -- Build a translation table for characters to keep
+  local keep_chars = {}
+  for i = 48, 57 do table.insert(keep_chars, string.char(i)) end  -- 0-9
+  for i = 65, 90 do table.insert(keep_chars, string.char(i)) end  -- A-Z
+  for i = 97, 122 do table.insert(keep_chars, string.char(i)) end  -- a-z
+  for i = 128, 255 do table.insert(keep_chars, string.char(i)) end -- Non-ASCII (Chinese, etc.)
+
+  local keep_set = {}
+  for _, c in ipairs(keep_chars) do
+    keep_set[c] = true
+  end
+
+  -- Build result string
+  local result = {}
+  for i = 1, #str do
+    local c = string.sub(str, i, i)
+    if keep_set[c] then
+      table.insert(result, c)
+    else
+      table.insert(result, "-")
+    end
+  end
+
+  str = table.concat(result)
+
   -- Remove leading/trailing hyphens
   str = string.gsub(str, "^-", "")
   str = string.gsub(str, "-$", "")
+  -- Collapse multiple hyphens into one
+  str = string.gsub(str, "-+", "-")
   return str
 end
 
@@ -89,24 +114,9 @@ local function lst_label_to_caption(label)
   end
   -- Remove lst- prefix
   local rest = string.sub(label, 5)
-  -- Replace hyphens with spaces
+  -- Replace hyphens with spaces (preserve original case)
   rest = string.gsub(rest, "-", " ")
-  -- Capitalize first letter of each word (title case)
-  local result = ""
-  local capitalize_next = true
-  for i = 1, #rest do
-    local c = string.sub(rest, i, i)
-    if c == " " then
-      result = result .. c
-      capitalize_next = true
-    elseif capitalize_next then
-      result = result .. string.upper(c)
-      capitalize_next = false
-    else
-      result = result .. string.lower(c)
-    end
-  end
-  return result
+  return rest
 end
 
 -- Check if identifier is lst- prefixed
@@ -122,23 +132,76 @@ local function collect_process_block(block)
   if _pantangle_processed then return end
 
   local caption = block.attributes.caption
-  if not caption or caption == "" then
+  local lst_identifier = block.attr.identifier or ""
+
+  -- Determine the block name from caption or lst- identifier
+  local raw_name = nil
+  local is_file = to_bool(block.attributes.file)
+  local path = nil
+
+  if caption and caption ~= "" then
+    local attrs = parse_caption(caption)
+    raw_name = attrs.name
+    is_file = attrs.file or is_file
+    path = is_file and (attrs.path or raw_name) or nil
+  elseif is_lst_label(lst_identifier) then
+    -- Extract name from lst- identifier (e.g., "lst-mymodule" -> "mymodule")
+    raw_name = string.sub(lst_identifier, 5)  -- Remove "lst-" prefix
+    raw_name = string.gsub(raw_name, "-%d+$", "")  -- Remove suffix like "-1", "-2"
+  end
+
+  if not raw_name then
     return
   end
 
-  local attrs = parse_caption(caption)
-  local name = attrs.name
-  local is_file = attrs.file or to_bool(block.attributes.file)
-  local path = is_file and (attrs.path or name) or nil
+  -- Helper function to find existing block by name (case-insensitive)
+  local function find_existing_block(name_to_find)
+    -- Try exact match first
+    if code_blocks[name_to_find] then
+      return name_to_find
+    end
+    -- Try case-insensitive match (for lst- identifier to find caption-based blocks)
+    local name_lower = string.lower(name_to_find)
+    for existing_name, _ in pairs(code_blocks) do
+      if string.lower(existing_name) == name_lower then
+        return existing_name
+      end
+    end
+    return nil
+  end
 
-  if code_blocks[name] then
-    code_blocks[name].text = code_blocks[name].text .. "\n\n" .. block.text
+  -- Check for override attribute or .override class
+  local has_override = to_bool(block.attributes.override)
+  local classes = block.attr.classes or {}
+  for _, class in ipairs(classes) do
+    if class == "override" then
+      has_override = true
+      break
+    end
+  end
+
+  local existing_key = find_existing_block(raw_name)
+
+  if existing_key and has_override then
+    -- Override: replace existing content with new content
+    -- Preserve path from existing block if override doesn't specify one
+    local override_path = path or code_blocks[existing_key].path
+    code_blocks[existing_key] = {
+      name = existing_key,
+      text = block.text,
+      path = override_path,
+      overridden = true
+    }
+  elseif existing_key then
+    -- Append content to existing block
+    code_blocks[existing_key].text = code_blocks[existing_key].text .. "\n\n" .. block.text
     if path then
-      code_blocks[name].path = path
+      code_blocks[existing_key].path = path
     end
   else
-    code_blocks[name] = {
-      name = name,
+    -- Create new code block
+    code_blocks[raw_name] = {
+      name = raw_name,
       text = block.text,
       path = path
     }
@@ -527,6 +590,10 @@ function Pandoc(doc)
 
   -- Second pass: modify all code blocks to add labels, remove file, add eval=false
   local modified_blocks = {}
+
+  -- Reset caption occurrences counter for this pass
+  caption_occurrences = {}
+
   for _, block in ipairs(doc.blocks) do
     if block.t == "CodeBlock" and block.attr then
       local has_caption = block.attr.attributes and block.attr.attributes.caption
@@ -543,6 +610,23 @@ function Pandoc(doc)
           lst_label = caption_to_lst_label(caption)
         elseif lst_label and not caption then
           caption = lst_label_to_caption(lst_label)
+        end
+
+        -- Track caption occurrences and add suffix for duplicates
+        -- Get the base name from the caption (for tracking)
+        local base_caption = caption
+        if base_caption then
+          -- Initialize counter for this caption
+          if not caption_occurrences[base_caption] then
+            caption_occurrences[base_caption] = 0
+          end
+          caption_occurrences[base_caption] = caption_occurrences[base_caption] + 1
+
+          -- Add suffix for subsequent occurrences (first gets no suffix)
+          if caption_occurrences[base_caption] > 1 then
+            local suffix = "-" .. (caption_occurrences[base_caption] - 1)
+            lst_label = lst_label .. suffix
+          end
         end
 
         -- Create new attributes, removing 'file' and adding 'eval=false'
