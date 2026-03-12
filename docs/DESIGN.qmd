@@ -1,0 +1,320 @@
+---
+title: "Pantangle 设计问题分析"
+author: irhawks
+date: 2026-03-12
+lang: zh
+format:
+    nwa-cea-html: default
+    nwa-cea-docx: default
+    nwa-cea-pdf: default
+---
+
+本文档分析 Pantangle 扩展在设计层面需要解决的关键问题，包括标签与交叉引用的相互作用、与其他 Quarto 组件的兼容性、以及代码清单引用生成等问题。通过分析这些问题的根源和可能的解决方案，为后续的扩展改进提供设计指导。
+
+# 问题一：标签与 Crossref 的相互作用
+
+## 问题描述
+
+Pantangle 使用 `lst-` 前缀的标签来标识代码块，这与 Quarto 的 `crossref` 系统存在潜在的冲突和交互问题。当同时使用 Pantangle 的代码引用功能和 Quarto 的交叉引用功能时，可能会出现以下问题：
+
+1. **标签冲突**：Pantangle 生成的 `lst-` 标签可能与用户手动定义的标签冲突
+2. **引用解析歧义**：`@lst-xxx` 引用的解析顺序和优先级不明确
+3. **标识符重复**：重复的 caption 导致后缀 `-1`, `-2` 的生成可能干扰正常的引用
+
+## 当前实现分析
+
+Pantangle 当前的标签处理逻辑：
+
+```lua
+-- 生成 lst- 标签（用于 Quarto crossref 兼容）
+local function caption_to_lst_label(caption)
+  if not caption or caption == "" then
+    return nil
+  end
+  return "lst-" .. to_safe_id(caption)
+end
+
+-- 处理重复 caption
+caption_occurrences = {}
+-- 为重复的 caption 添加后缀
+```
+
+### 存在的问题
+
+1. **标签生成时机**：Pantangle 在 pre-quarto 阶段生成标签，而 crossref 在后处理阶段解析引用，两者时序不同步
+
+2. **大小写敏感性**：
+   - Pantangle 内部使用大小写不敏感的匹配
+   - Quarto crossref 默认大小写敏感
+   - 这可能导致 `MyModule` 和 `mymodule` 被当作不同的引用
+
+3. **特殊字符处理**：
+   - `to_safe_id` 函数将特殊字符转换为连字符
+   - 中文等多字节字符被保留
+   - 但某些特殊字符的转换可能与用户预期不符
+
+## 设计方案
+
+### 方案 A：统一标签命名空间
+
+```
+建议：Pantangle 使用专用的命名空间，如 `pt-` 或 `pantangle-`
+优点：避免与用户定义的标签冲突
+缺点：失去与标准 crossref 的兼容性
+```
+
+### 方案 B：延迟标签生成
+
+```
+建议：将标签生成推迟到 crossref 阶段，通过元数据传递信息
+优点：完全兼容 crossref 系统
+缺点：需要修改 crossref 处理逻辑
+```
+
+### 方案 C：显式标记
+
+```
+建议：添加配置选项，让用户显式选择是否生成 lst- 标签
+优点：用户可以控制行为
+缺点：增加配置复杂度
+```
+
+## 推荐方案
+
+采用**方案 A + 配置选项**的组合：
+
+1. 默认使用 `lst-` 前缀（保持兼容性）
+2. 添加 `label_prefix` 配置选项允许自定义前缀
+3. 添加 `disable_auto_labels` 选项完全禁用自动标签生成
+
+```yaml
+---
+pantangle:
+  label_prefix: "lst-"      # 默认值，保持兼容
+  # label_prefix: "pt-"     # 使用专用前缀
+  disable_auto_labels: false # 是否禁用自动标签
+---
+```
+
+# 问题二：与其他组件的兼容性
+
+## 问题描述
+
+Pantangle 作为 pre-quarto 阶段的过滤器，在处理文档时可能会与其他 Quarto 组件（如 mermaid、plantuml、code-cell 等）产生交互问题。
+
+## 冲突场景分析
+
+### 场景 1：与 Mermaid 代码块的冲突
+
+```markdown
+```{.mermaid caption="系统架构"}
+graph TD
+    A[开始] --> B[结束]
+```
+```
+
+**问题**：Pantangle 可能会尝试处理这个代码块，因为：
+1. 它有 `caption` 属性
+2. 它是一个代码块
+3. Pantangle 可能将其误认为需要导出的代码
+
+### 场景 2：与 Jupyter 代码单元格的冲突
+
+```markdown
+```{python}
+#| echo: true
+#| output: true
+import matplotlib.pyplot as plt
+plt.plot([1, 2, 3])
+```
+```
+
+**问题**：Jupyter 代码单元格使用特殊的属性注释，可能与 Pantangle 的属性处理冲突。
+
+### 场景 3：与其他 Lua 过滤器的冲突
+
+```markdown
+```{.python caption="算法实现" #| filter:another}
+def algorithm():
+    pass
+```
+```
+
+**问题**：多个过滤器同时处理同一代码块时，执行顺序和状态管理可能产生冲突。
+
+## 当前实现分析
+
+Pantangle 的代码块收集逻辑：
+
+```lua
+local function collect_process_block(block)
+  -- 没有检查代码块的语言类型
+  -- 所有带有 caption 的代码块都会被收集
+  local caption = block.attributes.caption
+  if caption then
+    -- 收集代码块
+  end
+end
+```
+
+### 存在的问题
+
+1. **缺乏语言过滤**：Pantangle 没有排除图表类语言（mermaid、dot、plantuml 等）
+
+2. **没有属性白名单/黑名单**：无法区分哪些属性是 Pantangle 相关的
+
+3. **过滤器协作机制缺失**：没有定义与其他 Lua 过滤器的交互协议
+
+## 设计方案
+
+### 方案 A：语言白名单
+
+```
+建议：只处理特定编程语言的代码块
+配置：ignore_languages = ["mermaid", "dot", "plantuml", ...]
+优点：简单直接，易于理解
+缺点：需要维护语言列表
+```
+
+### 方案 B：属性标记
+
+```
+建议：添加 opt-in/opt-out 机制
+#| pantangle: true   # 显式启用
+#| pantangle: false  # 显式禁用
+优点：用户有完全控制权
+缺点：需要用户显式标记
+```
+
+### 方案 C：智能检测
+
+```
+建议：检测代码块特征，自动判断是否应该处理
+- 如果代码块包含 <<引用>>，则处理
+- 如果有 file=true 属性，则处理
+- 否则，跳过
+优点：自动化程度高
+缺点：可能有误判
+```
+
+## 推荐方案
+
+采用**方案 B + 方案 C 的组合**：
+
+1. 默认使用智能检测（方案 C）
+2. 提供属性标记用于显式控制（方案 B）
+3. 提供语言黑名单配置用于排除已知冲突
+
+```yaml
+---
+pantangle:
+  # 智能检测：只处理包含引用或有 file 属性的代码块
+  smart_detection: true
+
+  # 语言黑名单
+  ignore_languages: ["mermaid", "dot", "plantuml", "graphviz"]
+
+  # 也可以通过属性显式控制
+  # ```{.python #| pantangle: false}
+---
+```
+
+# 问题三：代码清单引用生成
+
+## 问题描述
+
+Pantangle 需要生成代码清单的引用信息，以便用户可以在文档中引用特定的代码片段。这与 Quarto 的 crossref 系统需要正确对接。
+
+## 当前实现
+
+Pantangle 生成的代码块输出：
+
+```lua
+-- 原始代码块
+```{.python caption="MyScript" file=true}
+...
+```
+
+-- 转换后的代码块
+``` {.python eval="false" caption="MyScript" id="lst-myscript"}
+...
+```
+
+## 存在的问题
+
+1. **id 属性冲突**：如果代码块已有 id 属性，会被覆盖
+
+2. **caption 重复处理**：Quarto crossref 会再次处理 caption，可能导致编号重复
+
+3. **eval=false 的副作用**：设置 `eval="false"` 会阻止代码执行，这对于需要演示的代码不利
+
+## 设计方案
+
+### 方案 A：使用自定义属性
+
+```
+不使用 id 属性，使用自定义属性传递标签信息
+``` {.python caption="MyScript" pt-label="myscript"}
+```
+
+crossref 需要支持解析 pt-label 属性
+```
+
+### 方案 B：元数据传递
+
+```
+通过 Pandoc 的 Meta 系统传递引用信息
+在文档元数据中维护代码清单索引
+meta["pantangle-listings"] = {...}
+```
+
+### 方案 C：后处理器
+
+```
+Pantangle 只负责代码导出
+引用信息由独立的 crossref 后处理器生成
+```
+
+## 推荐方案
+
+根据 Quarto 的架构特点，推荐**方案 B（元数据传递）**：
+
+1. Pantangle 在 Meta 中注册代码清单信息：
+
+```lua
+quarto.doc.addMeta("pantangle-listings", {
+  ["myscript"] = {
+    caption = "MyScript",
+    file = "MainScript.py",
+    line = 10
+  },
+  ...
+})
+```
+
+2. 扩展或修改 crossref 处理器，支持读取 Pantangle 的元数据
+
+3. 引用时使用统一的语法：`@lst-myscript` 或 `@pt-myscript`
+
+# 总结
+
+## 优先级排序
+
+1. **高优先级**：问题二（与其他组件的兼容性）
+   - 影响：可能导致现有文档无法正常工作
+   - 解决方案：实施智能检测 + 语言黑名单
+
+2. **中优先级**：问题一（标签与 crossref 的相互作用）
+   - 影响：影响引用功能的可靠性
+   - 解决方案：添加配置选项，提供灵活性
+
+3. **低优先级**：问题三（代码清单引用生成）
+   - 影响：可以暂用现有机制工作
+   - 解决方案：长期考虑元数据传递方案
+
+## 实施建议
+
+1. 首先实施语言黑名单和智能检测机制
+2. 添加配置选项允许用户控制标签生成行为
+3. 与 Quarto crossref 团队协作，制定统一的代码引用标准
+4. 编写更多测试用例，验证与各种组件的兼容性
