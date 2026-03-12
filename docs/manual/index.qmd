@@ -1,0 +1,467 @@
+---
+title: "Pantangle 用户手册"
+author: irhawks
+date: 2026-03-12
+lang: zh
+format:
+    html: default
+    pdf: default
+---
+
+# Pantangle 用户手册概述
+
+Pantangle 是 Quarto 的文学编程扩展，支持在文档中定义、组合和导出代码块。本手册全面介绍 Pantangle 的安装配置、基本用法、高级功能、最佳实践等内容，帮助用户快速掌握并有效使用该扩展。
+
+## 手册内容组织
+
+本手册分为五个主要部分，分别介绍入门指南、基本功能、高级功能、配置参考和最佳实践。入门指南引导用户完成安装和第一个示例；基本功能详细说明代码块定义、引用和导出；高级功能介绍依赖管理、增量构建、交叉引用等特性；配置参考提供所有选项的详细说明；最佳实践总结使用技巧和常见陷阱。
+
+### 章节结构
+
+- 入门指南：安装、配置、快速开始
+- 基本功能：代码块定义、引用、导出
+- 高级功能：依赖管理、增量构建、交叉引用
+- 配置参考：所有配置选项详解
+- 最佳实践：使用技巧和常见问题
+
+# 入门指南
+
+入门指南引导用户完成 Pantangle 扩展的安装和配置，并通过一个简单的示例演示基本用法。完成入门指南后，用户将能够使用 Pantangle 定义代码块、进行代码引用、导出代码文件。
+
+## 安装扩展
+
+Pantangle 扩展可以通过 Quarto 包管理器从本地或远程源安装。安装过程会自动将扩展文件复制到项目的 `_extensions` 目录，并更新必要的配置文件。
+
+### 从本地安装
+
+从本地目录安装适合于扩展开发或自定义场景：
+
+```bash
+quarto add ./quarto-extension
+```
+
+### 从远程安装
+
+从 GitHub 仓库安装适合于使用已发布的版本：
+
+```bash
+quarto add yourusername/pantangle
+```
+
+## 配置扩展
+
+安装完成后需要在项目的 `_quarto.yml` 中配置过滤器，并在文档 YAML 元数据中设置扩展选项。正确的配置确保扩展能够正常工作并按预期处理代码块。
+
+### 基础配置
+
+在 `_quarto.yml` 中添加 Pantangle 过滤器：
+
+```yaml
+filters:
+  - pantangle
+```
+
+### 文档配置
+
+在文档的 YAML 元数据中配置扩展选项：
+
+```yaml
+---
+title: "文档标题"
+pantangle:
+  base_dir: "./artifacts"
+  show_dependencies: true
+  show_fragments: true
+---
+```
+
+## 快速开始
+
+快速开始通过一个简单的示例演示 Pantangle 的核心功能。该示例定义了三个代码块，演示了代码引用和文件导出功能。
+
+### 示例代码
+
+以下是一个完整的快速开始示例：
+
+```markdown
+---
+title: "快速开始"
+pantangle:
+  base_dir: "./artifacts"
+---
+
+# 快速开始
+
+```{.python caption="Imports"}
+import os
+import sys
+```
+
+```{.python caption="Greeter"}
+def greet(name):
+    return f"Hello, {name}!"
+```
+
+```{.python caption=">main.py"}
+<<Imports>>
+<<Greeter>>
+
+if __name__ == "__main__":
+    print(greet("World"))
+```
+```
+
+### 渲染结果
+
+渲染完成后，Pantangle 会：
+1. 收集所有带 caption 的代码块
+2. 解析 `<<Imports>>` 和 `<<Greeter>>` 引用
+3. 将第三个代码块导出到 `./artifacts/main.py`
+4. 在文档末尾添加代码总结部分
+
+# 基本功能
+
+基本功能部分详细介绍 Pantangle 的核心功能，包括代码块定义、代码引用、文件导出等。掌握这些基本功能后，用户可以在文档中灵活地组织和生成代码。
+
+## 代码块定义
+
+代码块定义是 Pantangle 的基础，通过为代码块添加 `caption` 属性来标识并命名它。代码块名称用于后续的引用和导出，因此选择有意义且一致的命名规范非常重要。
+
+### 基本语法
+
+定义代码块时使用标准的三反引号代码块，并添加 `caption` 属性：
+
+````markdown
+```{.python caption="ModuleName"}
+def function():
+    pass
+```
+````
+
+### 命名规范
+
+代码块名称应遵循以下规范：
+
+- 使用有意义的名称，如 `ImportModules`、`DataProcessor`
+- 避免使用空格和特殊字符
+- 保持命名风格一致（推荐 PascalCase 或 camelCase）
+- 中文名称会被保留但会在生成标签时转换为连字符
+
+### 语言标识
+
+Pantangle 支持所有 Pandoc 支持的编程语言，包括 Python、R、JavaScript、Lua、Bash 等。语言标识使用 `.language` 格式指定：
+
+````markdown
+```{.r caption="DataProcessing"}
+# R 代码
+```
+````
+
+## 代码引用
+
+代码引用是 Pantangle 的核心功能，允许在一个代码块中引用另一个代码块的内容。引用使用 `<<name>>` 语法，其中 `name` 是被引用代码块的 caption。
+
+### 基本引用
+
+引用其他代码块时使用 `<<code-name>>` 语法：
+
+````markdown
+```{.python caption="FullProgram"}
+<<Imports>>
+<<Greeter>>
+<<MainLogic>>
+```
+````
+
+### 引用规则
+
+代码引用遵循以下规则：
+
+- 引用名称必须与 caption 完全一致（包括大小写）
+- 引用可以出现在代码块的任何位置
+- 同一个代码块可以被多次引用
+- 支持任意深度的嵌套引用（A 引用 B，B 引用 C）
+
+## 文件导出
+
+文件导出功能允许将代码块内容自动导出到指定文件，支持两种方式：`file=true` 属性和 `>` 前缀。导出的文件会保存到 `base_dir` 指定的目录中。
+
+### 使用 file=true
+
+使用 `file=true` 属性导出代码块，文件名为 caption 的值：
+
+````markdown
+```{.python caption="Helper" file=true}
+def helper():
+    pass
+```
+````
+
+### 使用 > 前缀
+
+使用 `>` 前缀可以同时指定文件路径：
+
+````markdown
+```{.python caption=">output/utils.py"}
+def utility():
+    pass
+```
+````
+
+### 导出行为
+
+代码导出遵循以下行为：
+
+- 导出的文件包含解析后的完整代码（引用已展开）
+- 同名代码块的内容会合并后导出
+- 如果存在子目录，会自动创建目录结构
+
+# 高级功能
+
+高级功能部分介绍 Pantangle 的依赖管理、增量构建、交叉引用等进阶特性。这些功能使得 Pantangle 能够处理复杂的代码组织需求，支持大型项目的文学编程实践。
+
+## 依赖管理
+
+Pantangle 使用拓扑排序自动解析代码块之间的依赖关系，确保代码按正确顺序组合。当 A 引用 B、B 引用 C 时，Pantangle 会自动识别依赖链并正确处理。
+
+### 依赖解析原理
+
+依赖解析通过分析代码块中的 `<<name>>` 引用构建依赖图，然后使用拓扑排序确定处理顺序。这种方式确保被引用的代码块总是先于引用它的代码块处理。
+
+### 深层嵌套引用
+
+Pantangle 支持任意深度的嵌套引用，例如以下四层嵌套结构可以正确解析：
+
+- ModuleD：基础函数
+- ModuleC：引用 ModuleD
+- ModuleB：引用 ModuleC
+- ModuleA：引用 ModuleB
+
+### 循环引用检测
+
+Pantangle 能够检测并处理循环引用情况。当 A 引用 B 且 B 引用 A 时，扩展会通过访问集合机制防止无限循环，并尽可能完成代码解析。
+
+## 增量构建
+
+增量构建功能允许将大型程序分解为多个小块，逐步构建完整的程序。同名代码块的内容会自动合并，支持使用 `override=true` 或 `.override` 类来清除之前的内容。
+
+### 内容合并
+
+同名代码块的内容会按文档出现顺序合并：
+
+````markdown
+```{.python caption="Utilities"}
+def utility_a():
+    pass
+```
+
+```{.python caption="Utilities"}
+def utility_b():
+    pass
+```
+````
+
+### 清除内容
+
+使用 `override=true` 或 `.override` 类清除之前的代码块内容：
+
+````markdown
+```{.python caption="Utilities"}
+def old_function():
+    pass
+```
+
+```{.python caption="Utilities" override=true}
+def new_function():
+    pass
+```
+````
+
+### Caption 前缀
+
+Pantangle 支持在 caption 前添加特殊前缀来控制代码块行为，这些前缀在处理后不会显示在可见标题中。
+
+| 前缀 | 功能 | 示例 caption | 导出文件名 |
+|------|------|-------------|-----------|
+| `>` | 导出到文件 | `>src/utils.py` | `src/utils.py` |
+| `=` | 清除之前内容 | `=Helper` | `Helper` |
+| `+` | 附加到之前内容 | `+Helper` | `Helper` |
+
+## 交叉引用
+
+Pantangle 自动为带 caption 的代码块生成 `lst-` 标签，支持使用 Quarto 交叉引用语法 `@lst-xxx` 引用代码块。标签生成保留大小写，特殊字符转换为连字符。
+
+### 标签生成规则
+
+标签生成遵循以下规则：
+
+- 格式：`lst-` + 处理后的 caption
+- 大小写：保留原始大小写
+- 特殊字符：空格、逗号、叹号等转换为连字符
+- 中文和其他非 ASCII 字符：保留不变
+
+### 交叉引用语法
+
+在文档中使用 `@lst-xxx` 语法引用代码块：
+
+````markdown
+参见 @lst-ImportModules 了解导入模块的配置。
+完整的实现见 @lst-MainScript。
+```
+````
+
+### 重复代码块处理
+
+当文档中存在多个相同 caption 的代码块时：
+
+- 内容会合并导出到文件
+- 第一个代码块的标签为 `lst-ModuleName`
+- 后续代码块的标签为 `lst-ModuleName-1`、`lst-ModuleName-2` 等
+- 每个标签都可以独立引用
+
+# 配置参考
+
+配置参考部分详细说明所有 Pantangle 配置选项的含义、默认值和使用场景。正确配置这些选项可以控制扩展的行为和输出效果。
+
+## 配置选项
+
+Pantangle 支持通过文档 YAML 元数据配置多个选项，控制代码导出、总结表生成、链接启用等行为。
+
+### base_dir
+
+指定代码导出的基础目录，默认为 `"./artifacts"`。
+
+```yaml
+---
+pantangle:
+  base_dir: "./output"
+---
+```
+
+### show_dependencies
+
+控制是否显示依赖关系表，默认为 `true`。依赖关系表显示代码块之间的引用关系。
+
+```yaml
+---
+pantangle:
+  show_dependencies: false
+---
+```
+
+### show_fragments
+
+控制是否显示基本情况表，默认为 `true`。基本情况表显示代码块名称和对应的导出文件路径。
+
+```yaml
+---
+pantangle:
+  show_fragments: false
+---
+```
+
+### enable_links
+
+控制是否在总结表中启用交叉引用链接，默认为 `false`。启用后会在表中添加链接列，方便跳转到对应的代码块。
+
+```yaml
+---
+pantangle:
+  enable_links: true
+---
+```
+
+## 全局配置
+
+可以在项目的 `_quarto.yml` 中设置全局默认配置：
+
+```yaml
+pantangle:
+  base_dir: "./code"
+  show_dependencies: true
+  show_fragments: true
+  enable_links: false
+```
+
+文档级别的配置会覆盖全局配置。
+
+# 最佳实践
+
+最佳实践部分总结使用 Pantangle 的常见模式和技巧，帮助用户避免常见陷阱、提高代码组织效率。
+
+## 代码组织建议
+
+良好的代码组织是文学编程成功的关键。建议按照功能模块划分代码块，使用清晰的命名约定，合理使用引用和导出功能。
+
+### 命名约定
+
+推荐使用 PascalCase 命名代码块，与类名和模块名保持一致：
+
+````markdown
+```{.python caption="DataLoader"}
+# 数据加载相关代码
+```
+
+```{.python caption="DataProcessor"}
+# 数据处理相关代码
+```
+````
+
+### 模块化原则
+
+将大型程序分解为功能单一的小模块：
+
+````markdown
+```{.python caption="ConfigManager"}
+# 配置管理
+```
+
+```{.python caption="Database"}
+# 数据库操作
+```
+
+```{.python caption="API"}
+# API 接口
+```
+
+```{.python caption=">app.py"}
+<<ConfigManager>>
+<<Database>>
+<<API>>
+```
+````
+
+## 常见陷阱
+
+避免以下常见使用错误可以节省调试时间。
+
+### 名称不匹配
+
+确保引用名称与 caption 完全一致，包括大小写：
+
+````markdown
+```{.python caption="MyModule"}
+def func():
+    pass
+```
+
+```{.python caption="Main"}
+<<mymodule>>  <!-- 错误：大小写不匹配 -->
+```
+````
+
+### 循环引用
+
+避免 A 引用 B 且 B 引用 A 的循环引用，这可能导致解析问题。
+
+### 缺少 file 属性
+
+记住只有带 `file=true` 或 `>` 前缀的代码块才会导出到文件。
+
+### 忽略大小写
+
+Pantangle 区分大小写，`MyModule` 和 `mymodule` 是不同的代码块。
+
+## 示例项目
+
+[example.qmd](../example.qmd) 提供了一个完整的工作示例，展示了 Pantangle 的主要功能用法，包括代码块定义、引用、导出、交叉引用等。
