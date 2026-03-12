@@ -1,4 +1,4 @@
-.PHONY: build install install-global install-sudo clean test test-cov help docs
+.PHONY: build install install-global install-sudo clean test test-cov help docs manual readme devops
 
 # Extension name
 EXTENSION = pantangle
@@ -65,10 +65,30 @@ test-%:
 	@echo "Running tests/$*.py..."
 	pytest tests/$*.py -v
 
-# Build documentation
+# Build all documentation
 docs:
-	@echo "Building documentation..."
+	@echo "Building all documentation..."
 	quarto render docs/
+
+# Build user manual
+manual:
+	@echo "Building user manual..."
+	quarto render docs/manual/index.qmd
+
+# Build DEVOPS documentation
+devops:
+	@echo "Building DEVOPS documentation..."
+	quarto render docs/DEVOPS.qmd
+
+# Build DEVOPS PDF
+devops-pdf:
+	@echo "Building DEVOPS PDF..."
+	quarto render docs/DEVOPS.qmd --to pdf
+
+# Build README PDF
+readme-pdf:
+	@echo "Building README PDF..."
+	quarto render README.qmd --to pdf
 
 # Show help
 help:
@@ -81,5 +101,9 @@ help:
 	@echo "  test          - Run pytest tests"
 	@echo "  test-cov      - Run tests with coverage report"
 	@echo "  test-<file>   - Run specific test file (e.g., test-simple)"
-	@echo "  docs          - Build documentation"
+	@echo "  docs          - Build all documentation"
+	@echo "  manual        - Build user manual (docs/manual/index.qmd)"
+	@echo "  devops        - Build DEVOPS documentation"
+	@echo "  devops-pdf    - Build DEVOPS PDF"
+	@echo "  readme-pdf    - Build README PDF"
 	@echo "  help          - Show this help message"
