@@ -1,0 +1,26 @@
+---
+title: "Simple Test"
+pantangle:
+  base_dir: "./artifacts"
+---
+
+# Simple Test
+
+```{.python caption="ImportModules"}
+import os
+import sys
+```
+
+```{.python caption="HelloFunction"}
+def hello(name):
+    return f"Hello, {name}!"
+```
+
+```{.python caption="MainScript" file=true}
+<<ImportModules>>
+
+<<HelloFunction>>
+
+if __name__ == "__main__":
+    print(hello("World"))
+```

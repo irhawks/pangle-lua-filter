@@ -6,3 +6,28 @@ quarto-required: ">=1.4.0"
 contributes:
   filters:
     - pantangle.lua
+  formats:
+    html:
+      filters:
+        - at: pre-quarto
+          path: pantangle.lua
+    pdf:
+      filters:
+        - at: pre-quarto
+          path: pantangle.lua
+    docx:
+      filters:
+        - at: pre-quarto
+          path: pantangle.lua
+    revealjs:
+      filters:
+        - at: pre-quarto
+          path: pantangle.lua
+    beamer:
+      filters:
+        - at: pre-quarto
+          path: pantangle.lua
+    typst:
+      filters:
+        - at: pre-quarto
+          path: pantangle.lua

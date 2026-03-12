@@ -1,0 +1,23 @@
+---
+title: "File Export Test"
+pantangle:
+  base_dir: "./artifacts"
+---
+
+# File Export Test
+
+```{.python caption=">utils/logger.py"}
+import logging
+
+def setup_logger(name):
+    logging.basicConfig(level=logging.INFO)
+    return logging.getLogger(name)
+```
+
+```{.python caption="main.py" file=true}
+<<utils/logger.py>>
+
+logger = setup_logger("app")
+
+logger.info("Application started")
+```

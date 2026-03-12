@@ -3,6 +3,7 @@ title: "Pantangle Example"
 engine: markdown
 pantangle:
   base_dir: "./artifacts"
+  enable_links: true
 use-listings: true
 ---
 
@@ -26,8 +27,9 @@ def hello(name):
 
 ## Code References
 
-Now we can reference these blocks using `<<name>>` syntax:
+You can reference code blocks in several ways:
 
+1. **Using the `<<name>>` syntax** (for code inclusion):
 ```{.python caption="MainScript" file=true}
 <<ImportModules>>
 
@@ -36,6 +38,11 @@ Now we can reference these blocks using `<<name>>` syntax:
 if __name__ == "__main__":
     print(hello("World"))
 ```
+
+2. **Using cross-reference citations**:
+   - See @lst-importmodules for imports
+   - Check out @lst-hellofunction for the greeting function
+   - The complete script is in @lst-mainscript
 
 ## Exporting to Files
 

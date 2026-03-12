@@ -1,0 +1,26 @@
+---
+title: "Nested References Test"
+pantangle:
+  base_dir: "./artifacts"
+---
+
+# Nested References Test
+
+```{.python caption="BaseModule"}
+def base_func():
+    return "base"
+```
+
+```{.python caption="MiddleModule"}
+<<BaseModule>>
+
+def middle_func():
+    return base_func() + "-middle"
+```
+
+```{.python caption="TopModule" file=true}
+<<MiddleModule>>
+
+def top_func():
+    return middle_func() + "-top"
+```

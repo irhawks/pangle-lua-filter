@@ -1,0 +1,21 @@
+---
+title: "Incremental Building Test"
+pantangle:
+  base_dir: "./artifacts"
+---
+
+# Incremental Building Test
+
+```{.python caption="Utilities"}
+def utility_a():
+    return "A"
+```
+
+```{.python caption="Utilities"}
+def utility_b():
+    return "B"
+```
+
+```{.python caption="Utilities" file=true}
+# Both functions should be in this file
+```
