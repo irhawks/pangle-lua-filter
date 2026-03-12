@@ -4,7 +4,7 @@
 EXTENSION = pantangle
 EXTENSION_DIR = _extensions/$(EXTENSION)
 USER_EXTENSIONS_DIR = $(HOME)/.quarto/extensions
-GLOBAL_EXTENSIONS_DIR = /opt/quarto/share/extensions
+GLOBAL_EXTENSIONS_DIR = /opt/quarto/share/extensions/quarto
 
 # Build the extension (validate syntax)
 build:
@@ -75,7 +75,7 @@ help:
 	@echo "Available targets:"
 	@echo "  build         - Validate extension files"
 	@echo "  install       - Install to user Quarto extensions (~/.quarto/extensions/)"
-	@echo "  install-global- Install to global Quarto extensions (/opt/quarto/share/extensions/)"
+	@echo "  install-global- Install to global Quarto extensions (/opt/quarto/share/extensions/quarto/)"
 	@echo "  install-sudo  - Install using sudo cp"
 	@echo "  clean         - Remove generated files"
 	@echo "  test          - Run pytest tests"
