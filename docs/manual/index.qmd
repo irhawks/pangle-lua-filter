@@ -83,7 +83,7 @@ pantangle:
 
 以下是一个完整的快速开始示例：
 
-```markdown
+````markdown
 ---
 title: "快速开始"
 pantangle:
@@ -109,7 +109,7 @@ def greet(name):
 if __name__ == "__main__":
     print(greet("World"))
 ```
-```
+````
 
 ### 渲染结果
 
