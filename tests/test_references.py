@@ -174,3 +174,60 @@ class MyClass:
     content = quarto_project.read_artifact("Main")
     # The helper function should be indented inside the class
     assert "    def helper()" in content
+
+
+def test_deep_nested_references(quarto_project):
+    """Test that deeply nested references (A->B->C->D) are resolved correctly."""
+    test_qmd = """---
+title: "Deep Nested References Test"
+pantangle:
+  base_dir: "./artifacts"
+---
+
+# Deep Nested References Test
+
+```{.python caption="ModuleD"}
+def func_d():
+    return "D"
+```
+
+```{.python caption="ModuleC"}
+<<ModuleD>>
+
+def func_c():
+    return func_d() + "-C"
+```
+
+```{.python caption="ModuleB"}
+<<ModuleC>>
+
+def func_b():
+    return func_c() + "-B"
+```
+
+```{.python caption="ModuleA" file=true}
+<<ModuleB>>
+
+def func_a():
+    return func_b() + "-A"
+```
+"""
+    (quarto_project.project_dir / "deep_nested.qmd").write_text(test_qmd)
+    result = quarto_project.run_quarto("deep_nested.qmd", output_format="markdown")
+
+    assert result.returncode == 0
+
+    content = quarto_project.read_artifact("ModuleA")
+
+    # All functions should be present
+    assert "def func_d()" in content
+    assert "def func_c()" in content
+    assert "def func_b()" in content
+    assert "def func_a()" in content
+
+    # Order should be correct (D -> C -> B -> A)
+    d_idx = content.index("def func_d()")
+    c_idx = content.index("def func_c()")
+    b_idx = content.index("def func_b()")
+    a_idx = content.index("def func_a()")
+    assert d_idx < c_idx < b_idx < a_idx
