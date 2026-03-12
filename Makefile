@@ -48,6 +48,14 @@ clean:
 	rm -rf .pytest_cache/
 	find . -name "*.pyc" -delete
 	find . -name "*.pyo" -delete
+	find . -name "*.lol" -delete
+	find . -name "*.aux" -delete
+	find . -name "*.log" -delete
+	find . -name "*.out" -delete
+	find . -name "*.toc" -delete
+	find . -name "*.fls" -delete
+	find . -name "*.fdb_latexmk" -delete
+	find . -name "*.synctex.gz" -delete
 	@echo "Clean complete."
 
 # Run tests
@@ -83,12 +91,12 @@ devops:
 # Build DEVOPS PDF
 devops-pdf:
 	@echo "Building DEVOPS PDF..."
-	quarto render docs/DEVOPS.qmd --to pdf
+	quarto render docs/DEVOPS.qmd --to nwa-cea-pdf
 
 # Build README PDF
 readme-pdf:
 	@echo "Building README PDF..."
-	quarto render README.qmd --to pdf
+	quarto render README.qmd --to nwa-cea-pdf
 
 # Show help
 help:
