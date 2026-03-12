@@ -1,0 +1,2 @@
+-- Pantangle: Literate Programming Filter for Quarto
+-- Single-file version - all modules combined

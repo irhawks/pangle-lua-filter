@@ -1,2 +1,15 @@
-/.quarto/
+# Quarto cache
+.quarto/
 **/*.quarto_ipynb
+
+# Generated files
+*_files/
+example_files/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Build artifacts
+artifacts/
