@@ -34,18 +34,20 @@ end
 
 local function parse_caption(caption)
   if not caption or caption == "" then
-    return {name = caption, file = false, path = nil}
+    return {name = caption, file = false, path = nil, display_caption = caption, override = false}
   end
 
   local first = string.sub(caption, 1, 1)
   local rest = string.sub(caption, 2)
 
   if first == ">" then
-    return {name = rest, file = true, path = rest}
+    return {name = rest, file = true, path = rest, display_caption = rest, override = false}
   elseif first == "=" then
-    return {name = rest, file = false, path = nil}
+    return {name = rest, file = false, path = nil, display_caption = rest, override = true}
+  elseif first == "+" then
+    return {name = rest, file = false, path = nil, display_caption = rest, override = false}
   else
-    return {name = caption, file = false, path = nil}
+    return {name = caption, file = false, path = nil, display_caption = caption, override = false}
   end
 end
 
@@ -138,12 +140,13 @@ local function collect_process_block(block)
   local raw_name = nil
   local is_file = to_bool(block.attributes.file)
   local path = nil
+  local parsed_caption = nil
 
   if caption and caption ~= "" then
-    local attrs = parse_caption(caption)
-    raw_name = attrs.name
-    is_file = attrs.file or is_file
-    path = is_file and (attrs.path or raw_name) or nil
+    parsed_caption = parse_caption(caption)
+    raw_name = parsed_caption.name
+    is_file = parsed_caption.file or is_file
+    path = is_file and (parsed_caption.path or raw_name) or nil
   elseif is_lst_label(lst_identifier) then
     -- Extract name from lst- identifier (e.g., "lst-mymodule" -> "mymodule")
     raw_name = string.sub(lst_identifier, 5)  -- Remove "lst-" prefix
@@ -170,8 +173,11 @@ local function collect_process_block(block)
     return nil
   end
 
-  -- Check for override attribute or .override class
+  -- Check for override: attribute, .override class, or = prefix in caption
   local has_override = to_bool(block.attributes.override)
+  if parsed_caption and parsed_caption.override then
+    has_override = true
+  end
   local classes = block.attr.classes or {}
   for _, class in ipairs(classes) do
     if class == "override" then
@@ -602,19 +608,24 @@ function Pandoc(doc)
       -- Process blocks with caption or lst- label
       if has_caption or has_lst_label then
         -- Get or generate caption
-        local caption = has_caption and block.attr.attributes.caption or nil
+        local original_caption = has_caption and block.attr.attributes.caption or nil
         local lst_label = has_lst_label and block.attr.identifier or nil
 
+        -- Parse caption to get display version (strip prefix like >, =, +)
+        local parsed = original_caption and parse_caption(original_caption) or nil
+        local display_caption = parsed and parsed.display_caption or original_caption
+
         -- Generate missing label or caption
-        if caption and not lst_label then
-          lst_label = caption_to_lst_label(caption)
-        elseif lst_label and not caption then
-          caption = lst_label_to_caption(lst_label)
+        if original_caption and not lst_label then
+          lst_label = caption_to_lst_label(original_caption)
+        elseif lst_label and not original_caption then
+          display_caption = lst_label_to_caption(lst_label)
+          original_caption = display_caption
         end
 
         -- Track caption occurrences and add suffix for duplicates
-        -- Get the base name from the caption (for tracking)
-        local base_caption = caption
+        -- Get the base name from the original caption (for tracking)
+        local base_caption = original_caption
         if base_caption then
           -- Initialize counter for this caption
           if not caption_occurrences[base_caption] then
@@ -637,14 +648,14 @@ function Pandoc(doc)
           end
         end
 
-        -- Always ensure caption is set (whether original or generated)
-        if caption then
-          new_attrs["caption"] = caption
+        -- Always ensure caption is set (use display_caption without prefix)
+        if display_caption then
+          new_attrs["caption"] = display_caption
         end
 
-        -- Add lst-cap for Quarto crossref compatibility
-        if caption then
-          new_attrs["lst-cap"] = caption
+        -- Add lst-cap for Quarto crossref compatibility (use display_caption)
+        if display_caption then
+          new_attrs["lst-cap"] = display_caption
         end
 
         -- Add eval=false to prevent re-processing
@@ -655,8 +666,10 @@ function Pandoc(doc)
 
         -- Create FloatRefTarget for Quarto crossref support
         if quarto and quarto.FloatRefTarget and lst_label then
-          -- Parse caption as inline markdown
-          local caption_inlines = {pandoc.Str(caption)}
+          -- Parse caption as inline markdown (use display_caption)
+          -- Use lst_label as fallback if display_caption is nil
+          local caption_text = display_caption or lst_label
+          local caption_inlines = {pandoc.Str(caption_text)}
 
           -- Create proper Caption structure for Quarto FloatRefTarget
           local caption_obj = nil
@@ -672,36 +685,6 @@ function Pandoc(doc)
             block.text,
             pandoc.Attr(lst_label, classes, new_attrs)
           )
-
-          -- Build content list with the code block (as Blocks, not wrapped in Plain)
-          local content = {code_block}
-
-          -- Build FloatRefTarget for Listing
-          local float_ref_target = {
-            identifier = lst_label,
-            type = "Listing",
-            content = content
-          }
-
-          -- Add caption_long and caption_short
-          if caption_obj then
-            float_ref_target.caption_long = caption_obj.long
-            float_ref_target.caption_short = caption_obj.short
-          end
-
-          -- Return the FloatRefTarget
-          block = quarto.FloatRefTarget(float_ref_target)
-          -- Parse caption as inline markdown
-          local caption_inlines = {pandoc.Str(caption)}
-
-          -- Create proper Caption structure for Quarto FloatRefTarget
-          local caption_obj = nil
-          if #caption_inlines > 0 then
-            caption_obj = {
-              long = pandoc.Plain(caption_inlines),
-              short = caption_inlines
-            }
-          end
 
           -- Build content list with the code block (as Blocks, not wrapped in Plain)
           local content = {code_block}
