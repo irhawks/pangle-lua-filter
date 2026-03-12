@@ -13,3 +13,8 @@ __pycache__/
 
 # Build artifacts
 artifacts/
+
+# Generated documentation
+*.pdf
+*.html
+*.docx
