@@ -1,0 +1,1545 @@
+---
+title: "Pantangle 扩展源码"
+author: irhawks
+date: 2026-03-12
+lang: zh
+format:
+    nwa-cea-html: default
+    nwa-cea-docx: default
+    nwa-cea-pdf: default
+pantangle:
+  base_dir: "../../code"
+---
+
+本文档采用文学编程方式编写 Pantangle Quarto 扩展的源代码。Pantangle 是一个文学编程工具，支持在 Quarto 文档中定义、组合和导出代码块。本文档不仅包含可执行的源代码，还详细解释了设计思路、实现原理和使用方法。文学编程的优势在于代码和文档的统一，作者可以在解释设计思路的同时展示实际的实现代码。
+
+# 扩展元数据
+
+Quarto 扩展需要 `_extension.yml` 文件来声明扩展的基本信息和配置。该文件定义了扩展名称、版本、作者以及与 Quarto 的集成方式。扩展配置包含过滤器声明和格式声明，过滤器声明指定了扩展提供的 Lua 过滤器文件，格式声明则指定了扩展在各种输出格式下的集成方式。通过 `at: pre-quarto` 配置，扩展在 Quarto 交叉引用系统扫描之前执行，确保代码块能够正确处理和生成标签。
+
+```{.yaml caption=">_extension.yml"}
+name: pantangle
+title: Pantangle - Literate Programming for Quarto
+version: 0.1.0
+author: "Ren Chengxiang"
+quarto-required: ">=1.4.0"
+contributes:
+  filters:
+    - pantangle.lua
+  formats:
+    html:
+      filters:
+        - at: pre-quarto
+          path: pantangle.lua
+    pdf:
+      filters:
+        - at: pre-quarto
+          path: pantangle.lua
+    docx:
+      filters:
+        - at: pre-quarto
+          path: pantangle.lua
+    revealjs:
+      filters:
+        - at: pre-quarto
+          path: pantangle.lua
+    beamer:
+      filters:
+        - at: pre-quarto
+          path: pantangle.lua
+    typst:
+      filters:
+        - at: pre-quarto
+          path: pantangle.lua
+```
+
+# 核心架构
+
+Pantangle 扩展的核心是一个 Lua 过滤器，它在 Quarto 文档渲染的 pre-quarto 阶段处理代码块。过滤器采用模块化设计，将不同职责的功能划分到独立的模块中。核心架构包括配置管理、工具函数、标签处理、代码收集、依赖解析、文件导出、总结表生成和过滤器入口点等模块。这种模块化设计使代码易于理解和维护，每个模块都有明确的职责和清晰的接口。
+
+[@fig-architecture] 展示了 Pantangle 扩展的整体架构。图中顶部是 Quarto 文档渲染流程，Pantangle 过滤器在 pre-quarto 阶段执行。中间层是核心处理模块，包括配置管理、工具函数、标签处理、代码收集、依赖解析和文件导出等模块。底部是输出层，包括导出的代码文件和生成的总结表。数据流从上到下，文档中的代码块经过收集、解析、依赖处理后，最终导出为独立文件并生成总结表。
+
+```{.plantuml caption="Pantangle 扩展架构图" #fig-architecture}
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam componentStyle rectangle
+
+package "Quarto 渲染流程" {
+  [Quarto 文档] as doc
+  [Pre-Quarto 阶段] as prequarto
+  [Crossref 阶段] as crossref
+  [最终输出] as output
+}
+
+package "Pantangle 过滤器" {
+  [配置管理] as config
+  [工具函数] as utils
+  [标签处理] as labels
+  [代码收集] as collect
+  [依赖解析] as deps
+  [文件导出] as export
+  [总结表生成] as summary
+}
+
+package "输出" {
+  [代码文件] as files
+  [依赖关系表] as dep_table
+  [基本情况表] as frag_table
+}
+
+doc --> prequarto
+prequarto --> Pantangle过滤器
+collect --> deps
+deps --> export
+export --> files
+export --> summary
+summary --> dep_table
+summary --> frag_table
+config -left-> collect
+config -left-> export
+utils -left-> collect
+utils -left-> deps
+labels -left-> collect
+labels -left-> summary
+Pantangle过滤器 --> crossref
+crossref --> output
+
+note right of collect
+  扫描文档中的
+  代码块和引用
+end note
+
+note right of deps
+  拓扑排序
+  解析依赖关系
+end note
+
+note right of export
+  导出代码到
+  指定文件
+end note
+
+@enduml
+```
+
+## 配置与状态管理
+
+配置模块定义了扩展的默认配置选项和工作状态变量。配置选项控制代码导出目录、总结表显示、交叉引用链接等功能。状态变量用于跟踪代码块、依赖关系、代码块位置等信息，确保在整个处理过程中能够正确访问和更新这些数据。
+
+[@fig-config-structure] 展示了配置模块的结构和关系。配置对象 `config` 包含五个核心选项：引用标记语法（`bmark` 和 `emark`）、导出目录（`base_dir`）和显示控制（`show_dependencies`、`show_fragments`、`enable_links`）。状态变量包括代码块存储（`code_blocks`）、依赖关系（`dependencies`）、位置跟踪（`block_positions`）和计数器（`caption_occurrences`）。这些变量在过滤器的整个生命周期中被各模块访问和更新。
+
+```{.plantuml caption="配置与状态管理结构图" #fig-config-structure}
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+
+package "配置选项" {
+  rectangle "bmark\n<<" as bmark
+  rectangle "emark\n>>" as emark
+  rectangle "base_dir\n./artifacts" as basedir
+  rectangle "show_dependencies\ntrue" as showdep
+  rectangle "show_fragments\ntrue" as showfrag
+  rectangle "enable_links\nfalse" as enlinks
+}
+
+package "状态变量" {
+  rectangle "code_blocks\n存储所有代码块" as cb
+  rectangle "dependencies\n依赖关系列表" as deps
+  rectangle "block_positions\n位置记录" as pos
+  rectangle "caption_occurrences\n计数器" as caps
+}
+
+bmark ..> deps : 解析引用
+emark ..> deps : 解析引用
+basedir ..> cb : 导出路径
+showdep ..> deps : 控制显示
+showfrag ..> cb : 控制显示
+enlinks ..> cb : 生成链接
+
+@enduml
+```
+
+### 文件头部
+
+文件头部注释说明了文件的用途和组织方式。Pantangle 采用单文件架构，将所有模块组合在一个文件中，便于分发和安装。
+
+```{.lua caption=">pantangle.lua"}
+-- Pantangle: Literate Programming Filter for Quarto
+-- Single-file version - all modules combined
+```
+
+### 配置选项
+
+配置对象包含五个核心选项：`bmark` 和 `emark` 定义引用标记的语法，默认为 `<<` 和 `>>`；`base_dir` 指定代码导出的基础目录；`show_dependencies` 和 `show_fragments` 控制是否显示依赖关系表和基本情况表；`enable_links` 控制是否在总结表中启用交叉引用链接。
+
+```{.lua caption="ConfigOptions"}
+-------------------------------------------------------------------------------
+-- Configuration
+-------------------------------------------------------------------------------
+
+local config = {
+  bmark = "<<",
+  emark = ">>",
+  base_dir = "./artifacts",
+  show_dependencies = true,  -- Show dependency relationship section
+  show_fragments = true,      -- Show basic fragments summary
+  enable_links = false,       -- Enable cross-reference links
+}
+```
+
+### 状态变量
+
+状态变量用于跟踪扩展的运行状态。`code_blocks` 表存储所有收集到的代码块，以代码块名称为键；`dependencies` 表存储每个代码块的依赖列表；`block_positions` 表记录每个代码块在文档中首次出现的位置；`caption_occurrences` 表跟踪每个 caption 出现的次数，用于处理重复 caption；`_pantangle_processed` 标志防止扩展在同一文档上多次执行。
+
+```{.lua caption="StateVariables"}
+local code_blocks = {}
+local dependencies = {}
+local block_positions = {}    -- Track position of each code block
+local caption_occurrences = {} -- Track how many times each caption appears
+local _pantangle_processed = false
+```
+
+## 工具函数
+
+工具函数模块提供通用的辅助功能，这些函数被其他模块广泛使用，是实现细节的良好封装。该模块包含三个主要函数：`table_keys` 获取表的所有键，`parse_caption` 解析 caption 属性，`to_bool` 将各种类型的值转换为布尔值。
+
+[[@fig-utility-functions] 展示了工具函数模块的结构和功能。`table_keys` 函数遍历表并返回所有键的数组，用于排序和遍历操作。`parse_caption` 函数解析 caption 前缀（`>`、`=`、`+`），提取代码块名称和处理模式。`to_bool` 函数将各种类型的值（字符串、布尔值、nil）统一转换为布尔值，支持灵活的配置语法。
+
+```{.plantuml caption="工具函数模块结构图" #fig-utility-functions}
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+
+package "工具函数模块" {
+  rectangle "table_keys(tbl)\n遍历表的所有键\n返回键数组" as tk
+  rectangle "parse_caption(caption)\n解析前缀字符\n返回结构化信息" as pc
+  rectangle "to_bool(val)\n类型检查\n转换为布尔值" as tb
+}
+
+note right of tk
+  用于:
+  - 排序代码块
+  - 遍历依赖表
+end note
+
+note right of pc
+  前缀含义:
+  > : 导出到文件
+  = : 覆盖模式
+  + : 追加模式
+end note
+
+note right of tb
+  nil/false/NO/n -> false
+  其他值 -> true
+end note
+
+tk ..> 配置与状态管理 : 被调用
+pc ..> 代码收集机制 : 被调用
+tb ..> 配置与状态管理 : 被调用
+
+@enduml
+```
+
+### 表操作函数
+
+`table_keys` 函数将表的所有键收集到一个数组中并返回。这个函数在需要遍历表（特别是排序时）非常有用，因为 Lua 的表遍历顺序是不确定的。
+
+```{.lua caption="TableKeysFunction"}
+local function table_keys(tbl)
+  local keys = {}
+  for k, _ in pairs(tbl) do
+    table.insert(keys, k)
+  end
+  return keys
+end
+```
+
+### Caption 解析函数
+
+`parse_caption` 函数解析 caption 属性，提取其中的特殊前缀信息。函数支持三种前缀：`>` 表示需要导出到文件，前缀后的内容作为文件路径；`=` 表示清除之前同名代码块的内容；`+` 表示附加到之前同名代码块的内容（默认行为）。函数返回一个包含 `name`、`file`、`path`、`display_caption` 和 `override` 字段的表。
+
+```{.lua caption="ParseCaptionFunction"}
+local function parse_caption(caption)
+  if not caption or caption == "" then
+    return {name = caption, file = false, path = nil, display_caption = caption, override = false}
+  end
+
+  local first = string.sub(caption, 1, 1)
+  local rest = string.sub(caption, 2)
+
+  if first == ">" then
+    return {name = rest, file = true, path = rest, display_caption = rest, override = false}
+  elseif first == "=" then
+    return {name = rest, file = false, path = nil, display_caption = rest, override = true}
+  elseif first == "+" then
+    return {name = rest, file = false, path = nil, display_caption = rest, override = false}
+  else
+    return {name = caption, file = false, path = nil, display_caption = caption, override = false}
+  end
+end
+```
+
+### 布尔值转换函数
+
+`to_bool` 函数将各种类型的值转换为布尔值，提供灵活的配置选项支持。对于 `nil` 返回 `false`；对于布尔值直接返回；对于字符串，只有 "FALSE"、"F"、"NO"、"N"（不区分大小写）返回 `false`，其他字符串返回 `true`；对于其他类型（如数字），默认返回 `true`。
+
+```{.lua caption="ToBoolFunction"}
+local function to_bool(val)
+  if val == nil then return false end
+  if type(val) == "boolean" then return val end
+  if type(val) == "string" then
+    local u = string.upper(val)
+    return u ~= "FALSE" and u ~= "F" and u ~= "NO" and u ~= "N"
+  end
+  return true
+end
+```
+
+## 标签和标题处理
+
+标签和标题处理模块负责处理代码块的标签和标题，支持 Quarto 交叉引用系统。该模块包含四个主要函数：`to_safe_id` 将任意字符串转换为安全的 HTML 标识符；`caption_to_lst_label` 将 caption 转换为 `lst-` 标签；`lst_label_to_caption` 将 `lst-` 标签转换回 caption；`is_lst_label` 检查标识符是否为 `lst-` 标签。
+
+[[@fig-label-processing] 展示了标签和标题处理模块的数据流和转换关系。`to_safe_id` 函数将包含特殊字符和中文的字符串转换为安全的 HTML 标识符，保留字母、数字和非 ASCII 字符，将特殊字符转换为连字符。`caption_to_lst_label` 和 `lst_label_to_caption` 实现双向转换，支持 caption 名称与 `lst-` 标签之间的互操作。
+
+```{.plantuml caption="标签处理流程图" #fig-label-processing}
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+
+rectangle "to_safe_id" as safe
+rectangle "caption_to_lst_label" as to_lst
+rectangle "lst_label_to_caption" as from_lst
+rectangle "is_lst_label" as check
+
+note right of safe
+  特殊字符处理
+  空格和标点转为连字符
+  保留中文和字母数字
+end note
+
+"My Module" --> safe
+safe --> to_lst
+to_lst --> check
+to_lst --> from_lst
+
+@enduml
+```
+
+### 安全标识符生成
+
+`to_safe_id` 函数将任意字符串转换为安全的 HTML 标识符。函数保留字母、数字和非 ASCII 字符（如中文），将其他特殊字符转换为连字符。处理后还会去除首尾的连字符，并将连续的连字符合并为一个。这种处理方式确保生成的标识符既安全又保留了原始的可读性。
+
+```{.lua caption="ToSafeIdFunction"}
+-- Convert string to safe identifier for HTML
+-- Preserves case and Chinese characters, converts special characters to hyphens
+local function to_safe_id(str)
+  -- Build a translation table for characters to keep
+  local keep_chars = {}
+  for i = 48, 57 do table.insert(keep_chars, string.char(i)) end  -- 0-9
+  for i = 65, 90 do table.insert(keep_chars, string.char(i)) end  -- A-Z
+  for i = 97, 122 do table.insert(keep_chars, string.char(i)) end  -- a-z
+  for i = 128, 255 do table.insert(keep_chars, string.char(i)) end -- Non-ASCII (Chinese, etc.)
+
+  local keep_set = {}
+  for _, c in ipairs(keep_chars) do
+    keep_set[c = true
+  end
+
+  -- Build result string
+  local result = {}
+  for i = 1, #str do
+    local c = string.sub(str, i, i)
+    if keep_set[c] then
+      table.insert(result, c)
+    else
+      table.insert(result, "-")
+    end
+  end
+
+  str = table.concat(result)
+
+  -- Remove leading/trailing hyphens
+  str = string.gsub(str, "^-", "")
+  str = string.gsub(str, "-$", "")
+  -- Collapse multiple hyphens into one
+  str = string.gsub(str, "-+", "-")
+  return str
+end
+```
+
+### Caption 与标签互转
+
+这两个函数实现 caption 和 `lst-` 标签之间的双向转换，确保与 Quarto 交叉引用系统的兼容性。`caption_to_lst_label` 在 caption 前添加 `lst-` 前缀，`lst_label_to_caption` 去除前缀并将连字符还原为空格。
+
+```{.lua caption="CaptionLabelConversion"}
+-- Generate lst- label from caption (for Quarto crossref compatibility)
+local function caption_to_lst_label(caption)
+  if not caption or caption == "" then
+    return nil
+  end
+  return "lst-" .. to_safe_id(caption)
+end
+
+-- Generate caption from lst- label
+local function lst_label_to_caption(label)
+  if not label or not string.match(label, "^lst%-") then
+    return nil
+  end
+  -- Remove lst- prefix
+  local rest = string.sub(label, 5)
+  -- Replace hyphens with spaces (preserve original case)
+  rest = string.gsub(rest, "-", " ")
+  return rest
+end
+
+-- Check if identifier is lst- prefixed
+local function is_lst_label(identifier)
+  return identifier and string.match(identifier, "^lst%-")
+end
+```
+
+# 代码收集机制
+
+代码收集机制负责扫描文档中的代码块，收集带 caption 或 lst- 标签的代码块，处理增量构建和覆盖功能。该机制是扩展的基础，后续的依赖解析、文件导出和总结表生成都依赖于收集到的代码块数据。
+
+[@fig-collection-flow] 展示了代码收集机制的详细流程。当扫描到带 caption 或 lst- 标签的代码块时，系统首先解析 caption 前缀确定处理模式：`>` 前缀表示文件导出，`=` 前缀表示覆盖模式，`+` 前缀或无前缀表示追加模式。然后系统查找是否存在同名代码块：如果不存在则创建新代码块；如果存在且为覆盖模式则清空后添加内容；如果存在且为追加模式则直接追加内容。收集完成后，所有代码块存储在 `code_blocks` 表中以供后续处理。
+
+```{.plantuml caption="代码收集流程图" #fig-collection-flow}
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+
+start
+
+:扫描文档中的代码块;
+
+if (有 caption 或 lst标签?) then (no)
+  stop
+else (yes)
+  :解析 caption 前缀;
+  
+  :判断前缀类型;
+  
+  if (是 > 前缀) then (yes)
+    :设置 file 为 true;
+    :使用前缀后内容作为路径;
+  endif
+  
+  if (是 = 前缀) then (yes)
+    :设置 override 为 true;
+  endif
+  
+  :查找同名代码块;
+  
+  if (找到同名块 AND override 为 true) then (yes)
+    :清空现有内容;
+    :添加新内容;
+  else (no)
+    if (找到同名块) then (yes)
+      :追加内容;
+    else (no)
+      :创建新代码块;
+      :添加内容;
+    endif
+  endif
+  
+  :记录块位置;
+  :更新 caption 计数;
+endif
+
+stop
+
+@enduml
+```
+
+## 代码块处理
+
+代码块处理函数 `collect_process_block` 是收集机制的核心，负责处理单个代码块并更新内部状态。函数首先从代码块的 caption 属性或 lst- 标识符中提取代码块名称，然后解析 caption 前缀获取文件导出路径和覆盖标志，最后根据代码块是否已存在决定是创建新代码块、追加内容还是覆盖内容。
+
+### 辅助查找函数
+
+`find_existing_block` 是一个嵌套的辅助函数，用于查找已存在的代码块。函数首先尝试精确匹配，如果失败则尝试不区分大小写的匹配。这种设计支持 lst- 标识符能够找到基于 caption 的代码块，即使大小写不完全一致。
+
+```{.lua caption="CollectionModule"}
+-------------------------------------------------------------------------------
+-- Collection
+-------------------------------------------------------------------------------
+
+local function collect_process_block(block)
+  if _pantangle_processed then return end
+
+  local caption = block.attributes.caption
+  local lst_identifier = block.attr.identifier or ""
+
+  -- Determine the block name from caption or lst- identifier
+  local raw_name = nil
+  local is_file = to_bool(block.attributes.file)
+  local path = nil
+  local parsed_caption = nil
+
+  if caption and caption ~= "" then
+    parsed_caption = parse_caption(caption)
+    raw_name = parsed_caption.name
+    is_file = parsed_caption.file or is_file
+    path = is_file and (parsed_caption.path or raw_name) or nil
+  elseif is_lst_label(lst_identifier) then
+    -- Extract name from lst- identifier (e.g., "lst-mymodule" -> "mymodule")
+    raw_name = string.sub(lst_identifier, 5)  -- Remove "lst-" prefix
+    raw_name = string.gsub(raw_name, "-%d+$", "")  -- Remove suffix like "-1", "-2"
+  end
+
+  if not raw_name then
+    return
+  end
+
+  -- Helper function to find existing block by name (case-insensitive)
+  local function find_existing_block(name_to_find)
+    -- Try exact match first
+    if code_blocks[name_to_find then
+      return name_to_find
+    end
+    -- Try case-insensitive match (for lst- identifier to find caption-based blocks)
+    local name_lower = string.lower(name_to_find)
+    for existing_name, _ in pairs(code_blocks) do
+      if string.lower(existing_name) == name_lower then
+        return existing_name
+      end
+    end
+    return nil
+  end
+```
+
+### 覆盖检测逻辑
+
+覆盖检测逻辑检查是否需要覆盖已存在的代码块。函数支持三种覆盖触发方式：`override=true` 属性、`.override` 类、或 caption 中的 `=` 前缀。这些方式提供了灵活的覆盖机制，用户可以根据需要选择最适合的方式。
+
+```{.lua caption="OverrideDetection"}
+  -- Check for override: attribute, .override class, or = prefix in caption
+  local has_override = to_bool(block.attributes.override)
+  if parsed_caption and parsed_caption.override then
+    has_override = true
+  end
+  local classes = block.attr.classes or {}
+  for _, class in ipairs(classes) do
+    if class == "override" then
+      has_override = true
+      break
+    end
+  end
+
+  local existing_key = find_existing_block(raw_name)
+```
+
+### 代码块合并逻辑
+
+代码块合并逻辑根据代码块是否已存在以及是否需要覆盖，决定如何处理当前代码块。如果代码块已存在且需要覆盖，则用新内容替换旧内容；如果代码块已存在但不需要覆盖，则将新内容追加到旧内容；如果代码块不存在，则创建新代码块。
+
+```{.lua caption="BlockMergeLogic"}
+  if existing_key and has_override then
+    -- Override: replace existing content with new content
+    -- Preserve path from existing block if override doesn't specify one
+    local override_path = path or code_blocks[existing_key].path
+    code_blocks[existing_key] = {
+      name = existing_key,
+      text = block.text,
+      path = override_path,
+      overridden = true
+    }
+  elseif existing_key then
+    -- Append content to existing block
+    code_blocks[existing_key].text = code_blocks[existing_key].text .. "\n\n" .. block.text
+    if path then
+      code_blocks[existing_key].path = path
+    end
+  else
+    -- Create new code block
+    code_blocks[raw_name] = {
+      name = raw_name,
+      text = block.text,
+      path = path
+    }
+  end
+
+  block.attributes.file = nil
+end
+```
+
+# 依赖解析系统
+
+依赖解析系统负责分析代码块之间的引用关系，使用拓扑排序确定正确的处理顺序，确保被引用的代码块先于引用它的代码块处理。系统首先扫描每个代码块的文本内容，提取形如 `<<CodeName>>` 的引用标记，构建依赖图。然后使用拓扑排序算法确定处理顺序，最后递归解析代码引用，生成完整的代码内容。
+
+[@fig-dependency-flow] 展示了依赖解析系统的处理流程。系统首先遍历所有代码块，使用模式匹配提取每个代码块中的引用标记，构建依赖关系图。然后使用拓扑排序算法（基于 Kahn 算法）对代码块进行排序，确保被引用的代码块先于引用它的代码块。最后递归解析每个代码块，将引用标记替换为被引用代码块的实际内容，生成完整的代码。
+
+```{.plantuml caption="依赖解析流程图" #dependency-flow}
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+
+start
+
+:遍历所有代码块;
+
+repeat
+  :扫描代码块文本;
+  :使用模式匹配查找 <<name>> 引用;
+  :提取引用的代码块名称;
+  :添加到依赖列表;
+while (还有代码块?)
+
+
+:构建依赖关系图;
+
+partition 拓扑排序 {
+  :计算所有节点的入度;
+  :将入度为0的节点加入队列;
+  
+  while (队列不为空?) is (是)
+    :从队列取出节点;
+    :添加到排序结果;
+    :减少邻接节点的入度;
+    :将入度变为0的节点加入队列;
+  endwhile
+  
+  if (存在环?) then (是)
+    :报告循环依赖错误;
+    stop
+  else (否)
+    :继续处理;
+  endif
+}
+
+:按拓扑顺序解析代码块;
+
+repeat
+  :查找代码块中的引用;
+  :递归替换引用内容;
+while (还有引用?)
+
+
+:生成完整代码;
+
+stop
+
+@enduml
+```
+
+# 引用模式匹配
+
+引用发现模块负责从代码块文本中提取所有引用标记。`find_references` 函数逐行扫描代码块文本，使用模式匹配查找形如 `<<CodeName>>` 的引用，去除空白字符后收集到数组中返回。`build_dependencies` 函数遍历所有代码块，为每个代码块构建依赖列表。
+
+`find_references` 函数使用 Lua 模式匹配来查找引用。模式 `config.bmark .. "%s*([^%" .. config.emark .. "]+)" .. "%s*" .. config.emark` 动态构建，支持配置的引用标记语法。默认情况下，该模式匹配 `<<CodeName>>` 形式的引用，并允许标记周围有空白字符。
+
+```{.lua caption="DependencyResolutionModule"}
+-------------------------------------------------------------------------------
+-- Dependency Resolution
+-------------------------------------------------------------------------------
+
+local function find_references(text)
+  local refs = {}
+  if not text then return refs end
+
+  for line in string.gmatch(text, "[^\n]+") do
+    local pattern = config.bmark .. "%s*([^%]" .. config.emark .. "]+)" .. "%s*" .. config.emark
+    local ref_name = string.match(line, pattern)
+
+    if ref_name then
+      ref_name = string.gsub(ref_name, "^%s+", "")
+      ref_name = string.gsub(ref_name, "%s+$", "")
+      if ref_name ~= "" then
+        table.insert(refs, ref_name)
+      end
+    end
+  end
+
+  return refs
+end
+
+local function build_dependencies()
+  for name, block in pairs(code_blocks) do
+    dependencies[name] = find_references(block.text)
+  end
+end
+```
+
+# 拓扑排序实现
+
+拓扑排序模块使用 Kahn 算法对代码块进行排序，确保被引用的代码块先于引用它的代码块处理。算法首先计算每个节点的入度（有多少个代码块引用了它），然后将所有入度为零的节点（没有被引用的代码块）放入队列。每次从队列中取出一个节点，将其加入排序结果，然后减少所有依赖它的节点的入度。如果入度变为零，则将该节点加入队列。
+
+[@fig-topological-sort] 展示了 Kahn 算法的执行过程和依赖图结构。假设有四个代码块：A 引用 B，B 引用 C，C 引用 D。算法首先计算入度：D=0，C=1，B=2，A=3。将 D（入度为0）加入队列，取出 D 后减少 C 的入度变为 0，将 C 加入队列，依此类推。最终排序结果为 [D, C, B, A，确保依赖关系正确处理。
+
+`topological_sort` 函数实现 Kahn 算法。函数首先初始化入度表和邻接表，然后遍历所有依赖关系构建图结构，最后执行拓扑排序。返回的排序结果是一个数组，包含按依赖关系排序的代码块名称。
+
+```{.plantuml caption="拓扑排序算法示意图" #fig-topological-sort}
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+
+rectangle "A" as A
+rectangle "B" as B
+rectangle "C" as C
+rectangle "D" as D
+
+D --> C : 被引用
+C --> B : 被引用
+B --> A : 被引用
+
+note right of D
+  入度为 0
+  首先处理
+end note
+
+note right of A
+  入度为 3
+  最后处理
+end note
+
+rectangle "初始化" as init
+rectangle "计算入度" as indegree
+rectangle "入队" as enqueue
+rectangle "检查队列" as check
+rectangle "完成" as done
+
+init --> indegree
+indegree --> enqueue
+enqueue --> check
+check --> enqueue : 有新入度为0的节点
+check --> done : 队列为空
+
+@enduml
+```
+
+```{.lua caption="TopologicalSort"}
+local function topological_sort()
+  local in_degree = {}
+  local adj_list = {}
+
+  for name, _ in pairs(code_blocks) do
+    in_degree[name] = 0
+    adj_list[name] = {}
+  end
+
+  for name, deps in pairs(dependencies) do
+    for _, dep in pairs(deps) do
+      if code_blocks[dep] then
+        table.insert(adj_list[dep], name)
+        in_degree[name] = in_degree[name] + 1
+      end
+    end
+  end
+
+  local queue = {}
+  for name, degree in pairs(in_degree) do
+    if degree == 0 then
+      table.insert(queue, name)
+    end
+  end
+
+  local sorted = {}
+  while #queue > 0 do
+    local node = table.remove(queue, 1)
+    table.insert(sorted, node)
+
+    for _, neighbor in pairs(adj_list[node]) do
+      in_degree[neighbor] = in_degree[neighbor] - 1
+      if in_degree[neighbor] == 0 then
+        table.insert(queue, neighbor)
+      end
+    end
+  end
+
+  return sorted
+end
+```
+
+# 递归引用解析
+
+代码解析模块负责递归解析代码引用，将 `<<CodeName>>` 标记替换为被引用代码块的内容。`resolve_code` 函数使用深度优先搜索遍历引用关系，保持原始代码的缩进格式和空行结构。`resolve_all` 函数调用拓扑排序和代码解析，为所有代码块生成解析后的完整内容。
+
+[@fig-code-resolution] 展示了递归代码解析的过程。当代码块 A 引用 B，B 引用 C，C 引用 D 时，解析过程从最内层的 D 开始。`resolve_code` 函数使用 `visited` 集合检测循环引用：如果再次访问已访问的代码块，说明存在循环依赖。解析时保持原始缩进，确保嵌套引用的代码格式正确。如果引用的代码块不存在，则插入注释标记 `// [[Missing: BlockName]`。
+
+`resolve_code` 函数递归解析代码引用。函数使用 `visited` 集合检测循环引用，防止无限递归。对于每一行代码，如果包含引用标记，则递归解析被引用的代码块，并将结果插入到当前代码中，保持原始缩进。如果引用的代码块不存在，则插入注释标记。
+
+```{.plantuml caption="递归代码解析流程图" #code-resolution}
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+
+start
+
+:接收代码块名称;
+:创建 visited 集合;
+
+:检查循环依赖;
+if (已在 visited 中?) then (yes)
+  :报告循环依赖错误;
+  stop
+else (no)
+  :添加到 visited;
+endif
+
+:获取代码块内容;
+if (代码块存在?) then (no)
+  :返回缺失标记;
+  note right
+    // [[Missing: BlockName]]
+  end note
+  stop
+else (yes)
+  :逐行处理代码;
+endif
+
+repeat
+  if (行包含引用?) then (yes)
+    :提取引用名称;
+    :递归调用 resolve_code;
+    note right
+      保持原始缩进
+      递归解析引用
+    end note
+    :替换引用为实际代码;
+  else (no)
+    :保持原行;
+  endif
+while (还有行?)
+
+:返回解析后的完整代码;
+
+stop
+
+note left
+  示例: A → B → C → D
+
+  1. resolve_code("A")
+  2. 发现 <<B>>
+  3. resolve_code("B")
+  4. 发现 <<C>>
+  5. resolve_code("C")
+  6. 发现 <<D>>
+  7. resolve_code("D")
+  8. D 无引用，返回
+  9. C 合并 D，返回
+  10. B 合并 C，返回
+  11. A 合并 B，返回
+end note
+
+@enduml
+```
+
+```{.lua caption="CodeResolution"}
+local function resolve_code(name, visited)
+  visited = visited or {}
+
+  if visited[name] then
+    return nil
+  end
+  visited[name] = true
+
+  local block = code_blocks[name]
+  if not block then
+    return nil
+  end
+
+  local lines = {}
+
+  -- Process each line including empty lines
+  -- Split by \n, then iterate to preserve empty lines
+  local line_count = 0
+  for line in string.gmatch(block.text, "[^\n]*") do
+    line_count = line_count + 1
+    local pattern = config.bmark .. "%s*([^%]" .. config.emark .. "]+)" .. "%s*" .. config.emark
+    local ref_name = string.match(line, pattern)
+
+    if ref_name then
+      ref_name = string.gsub(ref_name, "^%s+", "")
+      ref_name = string.gsub(ref_name, "%s+$", "")
+
+      local ref_text = resolve_code(ref_name, visited)
+      if ref_text then
+        local indent = string.match(line, "^(%s*)") or ""
+
+        -- Process each line of referenced text
+        local ref_line_count = 0
+        for ref_line in string.gmatch(ref_text, "[^\n]*") do
+          ref_line_count = ref_line_count + 1
+          if ref_line ~= "" then  -- Only add non-empty lines with indentation
+            table.insert(lines, indent .. ref_line)
+          else
+            -- Preserve empty lines from referenced code
+            table.insert(lines, "")
+          end
+        end
+      else
+        table.insert(lines, "-- [[ Missing: " .. ref_name .. " ]]")
+      end
+    else
+      -- Keep original line (including empty lines)
+      table.insert(lines, line)
+    end
+  end
+
+  return table.concat(lines, "\n")
+end
+
+local function resolve_all()
+  local sorted = topological_sort()
+  local result = {}
+
+  for _, name in ipairs(sorted) do
+    result[name] = {
+      name = name,
+      text = resolve_code(name) or code_blocks[name].text,
+      path = code_blocks[name].path
+    }
+  end
+
+  return result
+end
+```
+
+# 文件导出与总结
+
+文件导出与总结模块负责将解析后的代码块导出到指定文件，并生成代码总结表。文件导出功能支持自动创建目录结构，处理相对路径和绝对路径。总结表生成模块创建代码块基本情况表和依赖关系表，帮助用户了解代码的组织结构和引用关系。
+
+[@fig-export-flow] 展示了文件导出与总结的处理流程。系统首先遍历所有代码块，对于带有文件路径的代码块，构建完整路径并创建必要的目录结构，然后将代码内容写入文件。接着生成两个总结表：基本情况表显示每个代码块的名称和导出路径，依赖关系表显示代码块之间的引用关系。最后将总结表以 Markdown 格式附加到文档末尾。
+
+```{.plantuml caption="文件导出与总结流程图" #export-flow}
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+
+start
+
+:遍历所有代码块;
+
+repeat
+  if (有文件路径?) then (yes)
+    :构建完整路径;
+    
+    if (是相对路径?) then (yes)
+      :拼接基础目录;
+    endif
+    
+    :创建目录结构\n(mkdir -p);
+    :写入代码内容;
+    :记录导出成功;
+  else (no)
+    :跳过此代码块;
+  endif
+while (还有代码块?)
+
+
+partition 生成总结表 {
+  if (显示基本情况?) then (yes)
+    :生成基本情况表;
+    note right
+      | 代码块 | 文件 | 定义 |
+      | --- | --- | --- |
+      | ModuleA | module/a.py | ✓ |
+      | ModuleB | module/b.py | ✓ |
+    end note
+  endif
+  
+  if (显示依赖关系?) then (yes)
+    :生成依赖关系表;
+    note right
+      | 代码块 | 依赖 | 状态 |
+      | --- | --- | --- |
+      | Main | ModuleA,ModuleB | ✓ |
+      | ModuleA | Utils | ✓ |
+    end note
+  endif
+  
+  if (启用链接?) then (yes)
+    :生成交叉引用链接;
+  endif
+}
+
+:将总结表附加到文档;
+
+stop
+
+@enduml
+```
+
+## 文件导出
+
+文件导出模块遍历所有代码块，将带有文件路径的代码块导出到文件。`export_code_blocks` 函数首先构建完整文件路径，如果路径是相对路径，则与基础目录拼接。然后使用 `mkdir -p` 命令创建必要的目录结构，最后将代码块内容写入文件。
+
+```{.lua caption="ExportModule"}
+-------------------------------------------------------------------------------
+-- Export
+-------------------------------------------------------------------------------
+
+local function export_code_blocks(blocks, base_dir)
+  base_dir = base_dir or config.base_dir
+
+  for _, block in pairs(blocks) do
+    if block.path and block.text then
+      local full_path = block.path
+
+      if not string.match(full_path, "^/") then
+        full_path = base_dir .. "/" .. full_path
+      end
+
+      local dir = string.match(full_path, "^(.*)/")
+      if dir then
+        os.execute("mkdir -p '" .. dir .. "' 2>/dev/null")
+      end
+
+      local file = io.open(full_path, "w")
+      if file then
+        file:write(block.text)
+        file:close()
+      end
+    end
+  end
+end
+```
+
+## 总结表生成
+
+总结表生成模块创建两个表格：基本情况表和依赖关系表。基本情况表显示每个代码块的名称和对应的导出文件路径，依赖关系表显示每个代码块引用的其他模块。
+
+### 基本情况表
+
+`generate_summary_table` 函数生成代码块基本情况表。表格根据配置决定是否包含链接列。如果启用了链接功能，表格会包含指向代码块定义的交叉引用链接，方便读者快速定位。
+
+```{.lua caption="SummaryModule"}
+-------------------------------------------------------------------------------
+-- Summary
+-------------------------------------------------------------------------------
+
+local function generate_summary_table(blocks)
+  local lines = {}
+
+  -- Build header based on configuration
+  if config.enable_links then
+    lines = {"| 代码段名称 | 文件路径 | 链接 |", "|-----------|----------|------|"}
+  else
+    lines = {"| 代码段名称 | 文件路径 |", "|-----------|----------|"}
+  end
+
+  local sorted_names = table_keys(blocks)
+  table.sort(sorted_names)
+
+  for _, name in ipairs(sorted_names) do
+    local block = blocks[name
+    local path = block.path or "-"
+
+    if config.enable_links then
+      -- Generate link to the code block definition
+      -- The code block should have lst-label as identifier
+      local lst_label = "lst-" .. to_safe_id(name)
+      local link = "[" .. name .. "](#" .. lst_label .. ")"
+      table.insert(lines, "| " .. link .. " | " .. path .. " | 定义 |")
+    else
+      table.insert(lines, "| " .. name .. " | " .. path .. " |")
+    end
+  end
+
+  return table.concat(lines, "\n")
+end
+```
+
+### 依赖关系表
+
+`generate_dependency_table` 函数生成依赖关系表。表格显示每个代码块引用的其他模块，以及被引用模块是否已定义。如果启用了链接功能，表格还会包含指向相关代码块的交叉引用链接。
+
+```{.lua caption="DependencyTable"}
+local function generate_dependency_table()
+  local lines = {}
+
+  -- Build header based on configuration
+  if config.enable_links then
+    lines = {"| 代码段名称 | 依赖的模块 | 是否已定义 | 链接 |", "|-----------|-----------|-----------|------|"}
+  else
+    lines = {"| 代码段名称 | 依赖的模块 | 是否已定义 |", "|-----------|-----------|-----------|"}
+  end
+
+  local sorted_names = table_keys(dependencies)
+  table.sort(sorted_names)
+
+  local has_deps = false
+  for _, name in ipairs(sorted_names) do
+    local deps = dependencies[name]
+    if #deps > 0 then
+      has_deps = true
+      for _, dep in ipairs(deps) do
+        local defined = code_blocks[dep] and "✓" or "✗"
+
+        if config.enable_links then
+          -- Generate links to both the referencing block and the dependency
+          local ref_lst_label = "lst-" .. to_safe_id(name)
+          local dep_lst_label = "lst-" .. to_safe_id(dep)
+          local ref_link = "[" .. name .. "](#" .. ref_lst_label .. ")"
+
+          local dep_link
+          if code_blocks[dep] then
+            dep_link = "[" .. dep .. "](#" .. dep_lst_label .. ")"
+          else
+            dep_link = dep
+          end
+
+          table.insert(lines, "| " .. ref_link .. " | " .. dep_link .. " | " .. defined .. " | 引用 |")
+        else
+          table.insert(lines, "| " .. name .. " | " .. dep .. " | " .. defined .. " |")
+        end
+      end
+    end
+  end
+
+  if not has_deps then
+    return nil
+  end
+
+  return table.concat(lines, "\n")
+end
+```
+
+# 过滤器入口点
+
+过滤器入口点模块定义了与 Quarto 集成的三个主要函数：`CodeBlock`、`Meta` 和 `Pandoc`。这些函数分别在代码块处理、元数据读取和文档最终处理阶段被调用，是扩展与 Quarto 系统交互的桥梁。
+
+[@fig-filter-flow] 展示了过滤器入口点的执行流程。Quarto 在文档渲染过程中按顺序调用三个入口点函数：`Meta` 函数首先处理元数据，读取用户的配置选项；然后 `CodeBlock` 函数对每个代码块进行初始化和收集；最后 `Pandoc` 函数执行完整的处理流程，包括依赖解析、文件导出、代码块修改和总结表生成。
+
+```{.plantuml caption="过滤器入口点流程图" #fig-filter-flow}
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+
+start
+
+:读取文档元数据;
+
+partition Meta 函数
+  :检查 pantangle 配置
+  :读取 base_dir 选项
+  :读取 show_dependencies 选项
+  :读取 show_fragments 选项
+  :读取 enable_links 选项
+  :更新全局配置
+end partition
+
+:遍历文档代码块;
+
+partition CodeBlock 函数
+  :检查是否已处理
+  if (已处理?) then (yes)
+    stop
+  else (no)
+    :初始化状态变量
+    :记录块位置
+    :调用收集处理函数
+    :返回 nil
+  endif
+  repeat while (还有更多代码块)
+end partition
+
+:准备最终输出;
+
+partition Pandoc 函数
+  :检查是否有代码块
+  if (有代码块?) then (yes)
+    :构建依赖关系
+    :解析所有代码引用
+    :导出代码到文件
+    :遍历文档块
+    :生成 lst 标签
+    :添加 caption 属性
+    :生成总结表
+    :附加到文档末尾
+  endif
+  :返回修改后的文档
+end partition
+
+:继续渲染;
+
+stop
+
+@enduml
+```
+
+# CodeBlock 函数实现
+
+`CodeBlock` 函数在每个代码块被处理时调用。函数负责初始化工作状态、跟踪代码块位置，并调用代码收集处理函数。函数返回 `nil`，表示不修改原始代码块（实际的修改在 `Pandoc` 函数中进行）。
+
+`collect_process_block` 调用语句，将具体的收集逻辑封装为单独的代码块引用。
+
+```{.lua caption="CodeBlockFunction"}
+-------------------------------------------------------------------------------
+-- Filter Entry Points
+-------------------------------------------------------------------------------
+
+function CodeBlock(block)
+  if _pantangle_processed then return nil end
+
+  -- Initialize on first call
+  if not next(code_blocks) then
+    code_blocks = {}
+    dependencies = {}
+    block_positions = {}
+  end
+
+  -- Track block position before processing
+  local caption = block.attributes and block.attributes.caption
+  if caption and caption ~= "" then
+    local attrs = parse_caption(caption)
+    local name = attrs.name
+    if not block_positions[name] then
+      block_positions[name] = #block_positions + 1
+    end
+  end
+
+  collect_process_block(block)
+end
+```
+
+```{.lua caption="CollectProcessBlockCall"}
+-- This block is now inlined above
+```
+
+## Meta 函数
+
+`Meta` 函数在文档元数据可用时调用，用于读取用户配置的选项。函数从文档元数据中读取 `base_dir`、`show_dependencies`、`show_fragments` 和 `enable_links` 选项，更新全局配置。函数还负责在处理新文档时重置状态变量。
+
+[@fig-meta-function] 展示了 Meta 函数的配置读取流程。函数首先检查文档元数据中是否包含 `pantangle` 配置节，然后逐个读取配置选项并更新全局配置对象。对于 `base_dir`，使用 `pandoc.utils.stringify` 转换为字符串；对于布尔值选项，使用 `to_bool` 函数转换为布尔值。函数还在处理新文档时重置 `_pantangle_processed` 标志，确保每个文档都被正确处理。
+
+```{.plantuml caption="Meta 函数配置读取流程图" #fig-meta-function}
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+
+start
+
+:接收文档元数据;
+
+if (有 pantangle 配置?) then (no)
+  :保持默认配置
+else (yes)
+  :检查 base_dir
+  if (已设置) then (yes)
+    :更新 config.base_dir
+  endif
+  
+  :检查 show_dependencies
+  if (已设置) then (yes)
+    :更新 config.show_dependencies
+  endif
+  
+  :检查 show_fragments
+  if (已设置) then (yes)
+    :更新 config.show_fragments
+  endif
+  
+  :检查 enable_links
+  if (已设置) then (yes)
+    :更新 config.enable_links
+  endif
+  
+  :重置处理标志
+endif
+
+:返回更新后的 meta;
+
+stop
+
+@enduml
+```
+
+```{.lua caption="MetaFunction"}
+function Meta(meta)
+  if meta and meta.pantangle then
+    -- Read base_dir
+    if meta.pantangle.base_dir then
+      local dir = pandoc.utils.stringify(meta.pantangle.base_dir)
+      if dir and dir ~= "" then
+        config.base_dir = dir
+      end
+    end
+
+    -- Read show_dependencies option
+    if meta.pantangle.show_dependencies ~= nil then
+      config.show_dependencies = to_bool(meta.pantangle.show_dependencies)
+    end
+
+    -- Read show_fragments option
+    if meta.pantangle.show_fragments ~= nil then
+      config.show_fragments = to_bool(meta.pantangle.show_fragments)
+    end
+
+    -- Read enable_links option
+    if meta.pantangle.enable_links ~= nil then
+      config.enable_links = to_bool(meta.pantangle.enable_links)
+    end
+  end
+
+  -- Don't reset here - reset at first CodeBlock call instead
+  if not _pantangle_processed then
+    _pantangle_processed = false  -- Reset for new document
+    -- Reset block positions
+    block_positions = {}
+  end
+
+  return meta
+end
+```
+
+## Pandoc 函数
+
+`Pandoc` 函数是过滤器的主要处理入口，负责协调所有模块的执行。函数使用两次遍历策略：第一次遍历处理代码收集、依赖解析、代码导出和总结表生成；第二次遍历修改代码块属性以支持 Quarto 交叉引用系统。
+
+### 第一阶段：代码处理
+
+第一阶段检查是否有需要处理的代码块，如果有则依次执行依赖构建、代码解析、文件导出和总结表生成。总结表包括基本情况表和依赖关系表，根据配置决定是否生成。
+
+```{.lua caption="PandocFunction"}
+function Pandoc(doc)
+  if _pantangle_processed then
+    return doc
+  end
+
+  -- Check if we have any code blocks to process
+  local has_code_blocks = next(code_blocks) ~= nil
+  local has_lst_labels = false
+
+  -- First pass: check for lst-labels without captions
+  for _, block in ipairs(doc.blocks) do
+    if block.t == "CodeBlock" and block.attr and is_lst_label(block.attr.identifier) then
+      has_lst_labels = true
+      break
+    end
+  end
+
+  -- Only process if we have code blocks with captions or lst-labels
+  if not has_code_blocks and not has_lst_labels then
+    return doc
+  end
+
+  -- Process code blocks with captions (for export and dependencies)
+  if has_code_blocks then
+    <<BuildDependencies>>
+    <<ExportCodeBlocks>>
+    <<GenerateSummary>>
+  end
+
+  -- Second pass: modify all code blocks to add labels, remove file, add eval=false
+  <<SecondPassProcessing>>
+
+  _pantangle_processed = true
+
+  return doc
+end
+```
+
+### 依赖构建与导出
+
+依赖构建和导出部分调用拓扑排序、代码解析和文件导出函数。
+
+```{.lua caption="BuildDependencies"}
+build_dependencies()
+local resolved_blocks = resolve_all()
+export_code_blocks(resolved_blocks, config.base_dir)
+```
+
+### 总结表生成
+
+总结表生成部分根据配置决定是否生成基本情况表和依赖关系表，并将表格插入到文档末尾。
+
+```{.lua caption="ExportCodeBlocks"}
+local summary_blocks = {}
+
+-- Only add summary if at least one section is enabled
+if config.show_fragments or config.show_dependencies then
+  table.insert(summary_blocks, pandoc.Header(1, "代码总结", {id = "代码总结"}))
+end
+
+-- Add basic fragments summary if enabled
+if config.show_fragments then
+  table.insert(summary_blocks, pandoc.Header(2, "基本情况", {id = "基本情况"}))
+
+  local summary_table = generate_summary_table(resolved_blocks)
+  for _, block in ipairs(pandoc.read(summary_table, "markdown").blocks) do
+    table.insert(summary_blocks, block)
+  end
+end
+
+-- Add dependency table if enabled
+if config.show_dependencies then
+  local dep_table = generate_dependency_table()
+  if dep_table then
+    table.insert(summary_blocks, pandoc.Header(2, "依赖关系", {id = "依赖关系"}))
+    for _, block in ipairs(pandoc.read(dep_table, "markdown").blocks) do
+      table.insert(summary_blocks, block)
+    end
+  end
+end
+
+for _, block in ipairs(summary_blocks) do
+  table.insert(doc.blocks, block)
+end
+```
+
+### 第二阶段：代码块属性修改
+
+第二阶段遍历所有代码块，修改其属性以支持 Quarto 交叉引用系统。主要操作包括：生成或补全 lst-标签、处理重复 caption、移除 file 属性、添加 eval=false 属性、创建 FloatRefTarget 结构。
+
+```{.lua caption="SecondPassProcessing"}
+-- Second pass: modify all code blocks to add labels, remove file, add eval=false
+local modified_blocks = {}
+
+-- Reset caption occurrences counter for this pass
+caption_occurrences = {}
+
+for _, block in ipairs(doc.blocks) do
+  if block.t == "CodeBlock" and block.attr then
+    local has_caption = block.attr.attributes and block.attr.attributes.caption
+    local has_lst_label = is_lst_label(block.attr.identifier)
+
+    -- Process blocks with caption or lst- label
+    if has_caption or has_lst_label then
+      <<ProcessCaptionBlock>>
+    elseif block.attr.attributes and block.attr.attributes.caption then
+      <<ProcessCaptionOnlyBlock>>
+    end
+  end
+  table.insert(modified_blocks, block)
+end
+doc.blocks = modified_blocks
+```
+
+### Caption 代码块处理
+
+处理带 caption 或 lst- 标签的代码块。函数生成或补全 lst-标签、处理重复 caption、创建新属性并生成 FloatRefTarget 结构以支持 Quarto 交叉引用。
+
+```{.lua caption="ProcessCaptionBlock"}
+-- Get or generate caption
+local original_caption = has_caption and block.attr.attributes.caption or nil
+local lst_label = has_lst_label and block.attr.identifier or nil
+
+-- Parse caption to get display version (strip prefix like >, =, +)
+local parsed = original_caption and parse_caption(original_caption) or nil
+local display_caption = parsed and parsed.display_caption or original_caption
+
+-- Generate missing label or caption
+if original_caption and not lst_label then
+  lst_label = caption_to_lst_label(original_caption)
+elseif lst_label and not original_caption then
+  display_caption = lst_label_to_caption(lst_label)
+  original_caption = display_caption
+end
+
+-- Track caption occurrences and add suffix for duplicates
+-- Get the base name from the original caption (for tracking)
+local base_caption = original_caption
+if base_caption then
+  -- Initialize counter for this caption
+  if not caption_occurrences[base_caption then
+    caption_occurrences[base_caption] = 0
+  end
+  caption_occurrences[base_caption] = caption_occurrences[base_caption] + 1
+
+  -- Add suffix for subsequent occurrences (first gets no suffix)
+  if caption_occurrences[base_caption] > 1 then
+    local suffix = "-" .. (caption_occurrences[base_caption] - 1)
+    lst_label = lst_label .. suffix
+  end
+end
+
+-- Create new attributes, removing 'file' and adding 'eval=false'
+local new_attrs = {}
+for k, v in pairs(block.attr.attributes or {}) do
+  if k ~= "file" then
+    new_attrs[k] = v
+  end
+end
+
+-- Always ensure caption is set (use display_caption without prefix)
+if display_caption then
+  new_attrs["caption"] = display_caption
+end
+
+-- Add lst-cap for Quarto crossref compatibility (use display_caption)
+if display_caption then
+  new_attrs["lst-cap"] = display_caption
+end
+
+-- Add eval=false to prevent re-processing
+new_attrs["eval"] = "false"
+
+-- Preserve original classes
+local classes = block.attr.classes or {}
+
+-- Create FloatRefTarget for Quarto crossref support
+if quarto and quarto.FloatRefTarget and lst_label then
+  -- Parse caption as inline markdown (use display_caption)
+  -- Use lst_label as fallback if display_caption is nil
+  local caption_text = display_caption or lst_label
+  local caption_inlines = {pandoc.Str(caption_text)}
+
+  -- Create proper Caption structure for Quarto FloatRefTarget
+  local caption_obj = nil
+  if #caption_inlines > 0 then
+    caption_obj = {
+      long = pandoc.Plain(caption_inlines),
+      short = caption_inlines
+    }
+  end
+
+  -- Create the code block WITH the identifier (for markdown serialization)
+  local code_block = pandoc.CodeBlock(
+    block.text,
+    pandoc.Attr(lst_label, classes, new_attrs)
+  )
+
+  -- Build content list with the code block (as Blocks, not wrapped in Plain)
+  local content = {code_block}
+
+  -- Build FloatRefTarget for Listing
+  local float_ref_target = {
+    identifier = lst_label,
+    type = "Listing",
+    content = content
+  }
+
+  -- Add caption_long and caption_short
+  if caption_obj then
+    float_ref_target.caption_long = caption_obj.long
+    float_ref_target.caption_short = caption_obj.short
+  end
+
+  -- Return the FloatRefTarget
+  block = quarto.FloatRefTarget(float_ref_target)
+else
+  -- Fallback: use lst-label as identifier without FloatRefTarget
+  block = pandoc.CodeBlock(
+    block.text,
+    pandoc.Attr(lst_label or "", classes, new_attrs)
+  )
+end
+```
+
+### 仅 Caption 代码块处理
+
+处理只有 caption 但没有 lst- 标签的代码块。函数移除 file 属性、添加 eval=false 属性和 lst-cap 属性。
+
+```{.lua caption="ProcessCaptionOnlyBlock"}
+-- Has caption but no lst-label, just modify attributes
+local new_attrs = {}
+for k, v in pairs(block.attr.attributes) do
+  if k ~= "file" then
+    new_attrs[k] = v
+  end
+end
+new_attrs["eval"] = "false"
+-- Add lst-cap for crossref compatibility
+if block.attr.attributes.caption then
+  new_attrs["lst-cap"] = block.attr.attributes.caption
+end
+local classes = block.attr.classes or {}
+block = pandoc.CodeBlock(
+  block.text,
+  pandoc.Attr(block.attr.identifier, classes, new_attrs)
+)
+```

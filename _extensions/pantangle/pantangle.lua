@@ -565,12 +565,12 @@ function Pandoc(doc)
 
     -- Only add summary if at least one section is enabled
     if config.show_fragments or config.show_dependencies then
-      table.insert(summary_blocks, pandoc.Header(1, "代码总结"))
+      table.insert(summary_blocks, pandoc.Header(1, "代码总结", {id = "代码总结"}))
     end
 
     -- Add basic fragments summary if enabled
     if config.show_fragments then
-      table.insert(summary_blocks, pandoc.Header(2, "基本情况"))
+      table.insert(summary_blocks, pandoc.Header(2, "基本情况", {id = "基本情况"}))
 
       local summary_table = generate_summary_table(resolved_blocks)
       for _, block in ipairs(pandoc.read(summary_table, "markdown").blocks) do
@@ -582,7 +582,7 @@ function Pandoc(doc)
     if config.show_dependencies then
       local dep_table = generate_dependency_table()
       if dep_table then
-        table.insert(summary_blocks, pandoc.Header(2, "依赖关系"))
+        table.insert(summary_blocks, pandoc.Header(2, "依赖关系", {id = "依赖关系"}))
         for _, block in ipairs(pandoc.read(dep_table, "markdown").blocks) do
           table.insert(summary_blocks, block)
         end
