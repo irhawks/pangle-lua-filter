@@ -1,0 +1,8 @@
+project:
+  type: default
+
+filters:
+  - _extensions/pantangle/pantangle.lua
+
+metadata:
+  use-listings: true

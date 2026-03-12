@@ -1,0 +1,75 @@
+---
+title: "Pantangle Example"
+engine: markdown
+pantangle:
+  base_dir: "./artifacts"
+use-listings: true
+---
+
+# Pantangle Example
+
+This document demonstrates the basic usage of Pantangle for literate programming.
+
+## Defining Code Blocks
+
+First, let's define some code blocks with captions:
+
+```{.python caption="ImportModules"}
+import os
+import sys
+```
+
+```{.python caption="HelloFunction"}
+def hello(name):
+    return f"Hello, {name}!"
+```
+
+## Code References
+
+Now we can reference these blocks using `<<name>>` syntax:
+
+```{.python caption="MainScript" file=true}
+<<ImportModules>>
+
+<<HelloFunction>>
+
+if __name__ == "__main__":
+    print(hello("World"))
+```
+
+## Exporting to Files
+
+You can export code blocks to files using:
+
+1. The `file=true` attribute
+2. The `>` prefix in the caption (e.g., `>path/to/file.py`)
+
+```{.python caption=">output/helper.py"}
+def greet(name):
+    return f"Hi, {name}!"
+```
+
+## Incremental Building
+
+Code blocks with the same name can be merged:
+
+```{.python caption="Utilities"}
+def utility_a():
+    return "A"
+```
+
+```{.python caption="Utilities"}
+def utility_b():
+    return "B"
+```
+
+When resolved, `Utilities` will contain both functions.
+
+## Rendered Output
+
+After rendering this document, Pantangle will:
+
+1. Collect all code blocks with captions
+2. Resolve dependencies using `<<name>>` references
+3. Export marked code blocks to the specified files
+4. Add a code summary section to the document
