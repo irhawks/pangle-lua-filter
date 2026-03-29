@@ -28,3 +28,5 @@ artifacts/
 *.fls
 *.fdb_latexmk
 *.synctex.gz
+
+/.quarto/

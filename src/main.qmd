@@ -301,7 +301,7 @@ end
 
 标签和标题处理模块负责处理代码块的标签和标题，支持 Quarto 交叉引用系统。该模块包含四个主要函数：`to_safe_id` 将任意字符串转换为安全的 HTML 标识符；`caption_to_lst_label` 将 caption 转换为 `lst-` 标签；`lst_label_to_caption` 将 `lst-` 标签转换回 caption；`is_lst_label` 检查标识符是否为 `lst-` 标签。
 
-[[@fig-label-processing] 展示了标签和标题处理模块的数据流和转换关系。`to_safe_id` 函数将包含特殊字符和中文的字符串转换为安全的 HTML 标识符，保留字母、数字和非 ASCII 字符，将特殊字符转换为连字符。`caption_to_lst_label` 和 `lst_label_to_caption` 实现双向转换，支持 caption 名称与 `lst-` 标签之间的互操作。
+[@fig-label-processing] 展示了标签和标题处理模块的数据流和转换关系。`to_safe_id` 函数将包含特殊字符和中文的字符串转换为安全的 HTML 标识符，保留字母、数字和非 ASCII 字符，将特殊字符转换为连字符。`caption_to_lst_label` 和 `lst_label_to_caption` 实现双向转换，支持 caption 名称与 `lst-` 标签之间的互操作。
 
 ```{.plantuml caption="标签处理流程图" #fig-label-processing}
 @startuml
@@ -1461,12 +1461,14 @@ if display_caption then
 end
 
 -- Add lst-cap for Quarto crossref compatibility (use display_caption)
-if display_caption then
-  new_attrs["lst-cap"] = display_caption
-end
+-- DISABLED: These attributes should not appear in LaTeX lstlisting output
+-- if display_caption then
+--   new_attrs["lst-cap"] = display_caption
+-- end
 
 -- Add eval=false to prevent re-processing
-new_attrs["eval"] = "false"
+-- DISABLED: This attribute should not appear in LaTeX lstlisting output
+-- new_attrs["eval"] = "false"
 
 -- Preserve original classes
 local classes = block.attr.classes or {}
@@ -1532,11 +1534,12 @@ for k, v in pairs(block.attr.attributes) do
     new_attrs[k] = v
   end
 end
-new_attrs["eval"] = "false"
+-- DISABLED: These attributes should not appear in LaTeX lstlisting output
+-- new_attrs["eval"] = "false"
 -- Add lst-cap for crossref compatibility
-if block.attr.attributes.caption then
-  new_attrs["lst-cap"] = block.attr.attributes.caption
-end
+-- if block.attr.attributes.caption then
+--   new_attrs["lst-cap"] = block.attr.attributes.caption
+-- end
 local classes = block.attr.classes or {}
 block = pandoc.CodeBlock(
   block.text,

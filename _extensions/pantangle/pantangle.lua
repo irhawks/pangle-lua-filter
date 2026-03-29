@@ -640,26 +640,31 @@ function Pandoc(doc)
           end
         end
 
-        -- Create new attributes, removing 'file' and adding 'eval=false'
+        -- Create new attributes, removing 'file' and 'caption' and adding 'eval=false'
+        -- Note: caption is handled by FloatRefTarget, not by lstlisting environment
+        -- This prevents duplicate caption in LaTeX output (codelisting + lstlisting)
         local new_attrs = {}
         for k, v in pairs(block.attr.attributes or {}) do
-          if k ~= "file" then
+          if k ~= "file" and k ~= "caption" then
             new_attrs[k] = v
           end
         end
 
+        -- DISABLED: caption should only be in FloatRefTarget, not in lstlisting options
         -- Always ensure caption is set (use display_caption without prefix)
-        if display_caption then
-          new_attrs["caption"] = display_caption
-        end
+        -- if display_caption then
+        --   new_attrs["caption"] = display_caption
+        -- end
 
         -- Add lst-cap for Quarto crossref compatibility (use display_caption)
-        if display_caption then
-          new_attrs["lst-cap"] = display_caption
-        end
+        -- DISABLED: These attributes should not appear in LaTeX lstlisting output
+        -- if display_caption then
+        --   new_attrs["lst-cap"] = display_caption
+        -- end
 
         -- Add eval=false to prevent re-processing
-        new_attrs["eval"] = "false"
+        -- DISABLED: This attribute should not appear in LaTeX lstlisting output
+        -- new_attrs["eval"] = "false"
 
         -- Preserve original classes
         local classes = block.attr.classes or {}
@@ -713,17 +718,19 @@ function Pandoc(doc)
         end
       elseif block.attr.attributes and block.attr.attributes.caption then
         -- Has caption but no lst-label, just modify attributes
+        -- Note: remove caption from attributes to prevent duplicate in LaTeX lstlisting
         local new_attrs = {}
         for k, v in pairs(block.attr.attributes) do
-          if k ~= "file" then
+          if k ~= "file" and k ~= "caption" then
             new_attrs[k] = v
           end
         end
-        new_attrs["eval"] = "false"
+        -- DISABLED: These attributes should not appear in LaTeX lstlisting output
+        -- new_attrs["eval"] = "false"
         -- Add lst-cap for crossref compatibility
-        if block.attr.attributes.caption then
-          new_attrs["lst-cap"] = block.attr.attributes.caption
-        end
+        -- if block.attr.attributes.caption then
+        --   new_attrs["lst-cap"] = block.attr.attributes.caption
+        -- end
         local classes = block.attr.classes or {}
         block = pandoc.CodeBlock(
           block.text,
