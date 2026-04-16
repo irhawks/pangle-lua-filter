@@ -293,12 +293,20 @@ local function resolve_code(name, visited)
   if visited[name] then
     return nil
   end
-  visited[name] = true
 
   local block = code_blocks[name]
   if not block then
     return nil
   end
+
+  -- Create a new visited set with current name added for this branch.
+  -- This gives each recursion branch its own independent path, so the same
+  -- fragment can be referenced from multiple sibling branches without being
+  -- "consumed" (e.g. A references B and common_fragment, B also references
+  -- common_fragment — both should resolve correctly).
+  local new_visited = {}
+  for k, v in pairs(visited) do new_visited[k] = v end
+  new_visited[name] = true
 
   local lines = {}
 
@@ -314,7 +322,7 @@ local function resolve_code(name, visited)
       ref_name = string.gsub(ref_name, "^%s+", "")
       ref_name = string.gsub(ref_name, "%s+$", "")
 
-      local ref_text = resolve_code(ref_name, visited)
+      local ref_text = resolve_code(ref_name, new_visited)
       if ref_text then
         local indent = string.match(line, "^(%s*)") or ""
 

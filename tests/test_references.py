@@ -231,3 +231,56 @@ def func_a():
     b_idx = content.index("def func_b()")
     a_idx = content.index("def func_a()")
     assert d_idx < c_idx < b_idx < a_idx
+
+
+def test_shared_fragment_referenced_from_multiple_parents(quarto_project):
+    """Test that a shared fragment can be referenced from multiple parent blocks.
+
+    Regression test: when block A references B (which contains <<common>>),
+    and A also directly references <<common>>, the visited set was shared
+    across the recursion, causing the second resolution of <<common>> to
+    produce [[ Missing: common ]].
+    """
+    test_qmd = """---
+title: "Shared Fragment Test"
+pantangle:
+  base_dir: "./artifacts"
+---
+
+# Shared Fragment Test
+
+```{.python caption="common"}
+def common_func():
+    return "shared"
+```
+
+```{.python caption=">B"}
+<<common>>
+
+def func_b():
+    return common_func()
+```
+
+```{.python caption=">A"}
+<<B>>
+<<common>>
+
+def func_a():
+    return common_func()
+```
+"""
+    (quarto_project.project_dir / "shared_frag.qmd").write_text(test_qmd)
+    result = quarto_project.run_quarto("shared_frag.qmd", output_format="markdown")
+
+    assert result.returncode == 0
+
+    # File B should contain common_func
+    content_b = quarto_project.read_artifact("B")
+    assert "def common_func()" in content_b
+
+    # File A should contain both B's code AND common_func (no [[ Missing ]] )
+    content_a = quarto_project.read_artifact("A")
+    assert "def common_func()" in content_a
+    assert "def func_b()" in content_a
+    assert "def func_a()" in content_a
+    assert "[[ Missing:" not in content_a
